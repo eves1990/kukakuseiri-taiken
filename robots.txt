@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://eves1990.github.io/kukakuseiri-taiken/sitemap.xml
