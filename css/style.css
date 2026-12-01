@@ -884,3 +884,29 @@ rect.hotspot:focus-visible { stroke: #1a5fd0; stroke-width: 3; }
 .fold-btn { width: 100%; min-height: 44px; margin-top: 6px; padding: 6px 10px; font-size: 16px; }
 .fold-body { margin-top: 6px; }
 .rs-hint-btn { width: 100%; min-height: 44px; margin-top: 8px; padding: 6px 10px; font-size: 16px; }
+
+/* ---- Sprint 14: 保留地ピース・希望・面積の表示 ---- */
+.pz-piece.res .pz-shape { fill: url(#pz-res-pat); stroke: #7b3fa0; stroke-width: 2.5; }
+.pz-piece.res .pz-name, .pz-piece.res .pz-area { paint-order: stroke; stroke: #fff; stroke-width: 3px; }
+.pz-sale { margin: 6px 0 0; font-size: 16px; font-weight: bold; }
+.pz-cl-area { display: block; font-size: 14px; font-weight: normal; color: var(--sub); }
+.kc-wish { font-size: 14px; color: var(--sub); }
+.kc-wish[data-wish="1"] { color: #1f6b2a; font-weight: bold; }
+.kc-wish-sum { margin: 6px 0 0; font-size: 16px; }
+.pz-cl-table .pz-cl-wish { display: block; font-size: 14px; font-weight: normal; color: var(--sub); }
+.pz-cl-table .pz-cl-wish.on { color: #1f6b2a; font-weight: bold; }
+/* 修正 1 回目: 置いている最中の見込み(納得度の棒・賛成ライン 50) */
+.pz-proj { margin: 4px 0; padding: 6px 10px; border-radius: 10px; font-size: 16px; border: 2px solid var(--line); }
+.pz-proj.ok { border-color: #2f7d3a; background: #eef7ef; }
+.pz-proj.ng { border-color: #b3261e; background: #fbeeee; }
+.pz-status li .pz-st-score { flex-basis: 100%; display: flex; align-items: center; gap: 8px; padding-left: 30px; }
+.pz-status li { flex-wrap: wrap; }
+.pz-bar { position: relative; flex: 1; height: 10px; border: 1px solid #8a8a8a; border-radius: 5px; background: #fff; overflow: hidden; }
+.pz-bar-fill { position: absolute; left: 0; top: 0; bottom: 0; background: #2f7d3a; }
+.pz-st-score.no .pz-bar-fill { background: #c0544c; }
+.pz-bar-line { position: absolute; left: 50%; top: -2px; bottom: -2px; width: 2px; background: #222; }
+.pz-st-num { flex: none; font-size: 14px; font-weight: bold; color: #14562f; min-width: 7.5em; text-align: right; }
+.pz-st-score.no .pz-st-num { color: #8a1c14; }
+.kc-autoboard .pz-piece { pointer-events: none; }
+.pz-status.adv .pz-st-state { flex-basis: 100%; text-align: left; padding-left: 30px; }
+.pz-drag-label, .pz-drag-text { pointer-events: none; }

@@ -105,16 +105,40 @@
   //   納得度 = (上の式)− CLOSE_PEN[近さ]。近い 0 / やや遠い 5 / 遠い 18 を引く。
   //   おまかせ(cl なし)は、全員を元の位置の近く(近い)に割り当てるので、減点なし(0)。
   var CLOSE_PEN = [0, 5, 18];
-  function consent(roadId, parkId, level, cl, ev) {
+  // ---- 換地設計の影響 dz(Sprint 14)----
+  // dz = { cl: { id: 近さ }, wish: { id: 希望がかなったか }, areas, units, saleDelta }(KUKAKU.design の evaluate が作る)。
+  //   納得度 = (上の式)− CLOSE_PEN[近さ] + 希望の点(かなう: +WISH[id][0] / かなわない: −WISH[id][1] / この計画の盤に希望の場所がない: 0)
+  //   修正 1 回目(検証の指摘 Critical 1・3): 「おまかせとの差」ではなく、希望がかなうかどうかだけで決まる絶対的な点にした。
+  //   おまかせも同じ式で計算する(54 通りの平均で、おまかせでかなう希望は 8 人中 3.8 人)。だれでも希望をかなえれば納得度が上がる。
+  //   照応の原則の範囲に希望の場所がない計画(例: 公園の近くを望む人の元の位置から公園が遠すぎる)では、だれが設計しても同じなので減点しない。
+  //   面積重視の人も式(合算減歩率)はそのまま。面積の差は希望の点だけで表す(5.6-1)。
+  //   保留地の置き場所は、収支に dz.saleDelta を足す(標準の場所 = 0。おまかせは標準の場所に置く)。
+  //   dz に 'auto' を渡すと、おまかせの dz(autoDz)で計算する(画面では、ステップ③の見込みとおまかせの結果に使う)。
+  //   dz を省略したときは、換地の影響を含まない「事業計画だけ」の値(Sprint 13 までと同じ式。検査と、計画どうしの比べ方に使う)。
+  // WISH = 全員 かなう +14 / かなわない −8 の根拠(調整の試算と tests/check.js の Sprint 14 修正 1 回目の目標値):
+  //   ・+14/−8(差 22): 設計で結果(成立・不成立)が変わる計画 22/54、賛成が 2 人以上増える計画 30、設計しても成立しない計画 29。
+  //   ・+10/−6: 17/54(目標 20 に届かない)。+12/−8: 19/54。+12/−10: 20/54(余裕なし)。だから +14/−8。
+  //   ・重視することは地権者にとっていちばん大事な条件なので、合算減歩率 4〜7% 分(1% で 2〜4)の重みにした。
+  //   ・おまかせでかなう人 +14、かなわない人 −8 で、おまかせの平均の点は Sprint 13 とほぼ同じ(おまかせの成立は 12 通りのまま)。
+  var WISH = {"P1":[14,8],"P2":[14,8],"P3":[14,8],"P4":[14,8],"P5":[14,8],"P6":[14,8],"P7":[14,8],"P8":[14,8]};
+  var WISH_PTS = 14; // 代表値(画面の説明用)
+  function wishVal(id, met, ok) { return met ? WISH[id][0] : ok === false ? 0 : -WISH[id][1]; }
+  function autoDz(roadId, parkId, level) { var d = K.design.make(roadId, parkId, level); return d.evaluate(d.autoPlace()); }
+  function consent(roadId, parkId, level, cl, ev, dz) {
     var totT = finance(roadId, parkId, level).totalT, tot = totT / 10, ri = ROAD_IDX[roadId], pi = PARK_IDX[parkId], agree = 0;
-    var adj = evAdj(ev, roadId, parkId, level);
+    var adj = evAdj(ev, roadId, parkId, level), az = dz ? autoDz(roadId, parkId, level) : null;
+    if (dz === 'auto') dz = az;
+    if (dz) cl = dz.cl;
     var people = PEOPLE.map(function (o) {
       var close = cl && cl[o.id] !== undefined && cl[o.id] !== null ? cl[o.id] : null, pen = close === null ? 0 : CLOSE_PEN[close];
-      var raw = o.base - o.a * (tot - 20) + o.p * (pi - 1) + o.r * (ri - 1) - pen + (adj ? adj.con[o.id] : 0);
+      var wp = dz ? wishVal(o.id, !!dz.wish[o.id], dz.wishOk ? dz.wishOk[o.id] : true) : 0;
+      var raw = o.base - o.a * (tot - 20) + o.p * (pi - 1) + o.r * (ri - 1) - pen + wp + (adj ? adj.con[o.id] : 0);
       var score = Math.max(0, Math.min(100, Math.round(raw)));
       var ok = score >= 50;
       if (ok) agree++;
-      return { id: o.id, owner: o.owner, focus: o.focus, score: score, level: faceLevel(score), agree: ok, close: close, pen: pen };
+      var row = { id: o.id, owner: o.owner, focus: o.focus, score: score, level: faceLevel(score), agree: ok, close: close, pen: pen };
+      if (dz) { row.wish = !!dz.wish[o.id]; row.wishAuto = !!az.wish[o.id]; row.wishPts = wp; }
+      return row;
     });
     return { people: people, agreeCount: agree, total: PEOPLE.length, need: NEED_VOTES, enough: agree >= NEED_VOTES, totalT: totT };
   }
@@ -185,9 +209,10 @@
   }
 
   // 収支と賛成人数をあわせた見方(Sprint 10 の結果判定でも使う)
-  function outlook(roadId, parkId, level, cl, ev) {
-    var f = finance(roadId, parkId, level), c = consent(roadId, parkId, level, cl, ev), adj = evAdj(ev, roadId, parkId, level);
-    var bal = f.balance + (adj ? adj.balance : 0);
+  function outlook(roadId, parkId, level, cl, ev, dz) {
+    if (dz === 'auto') dz = autoDz(roadId, parkId, level);
+    var f = finance(roadId, parkId, level), c = consent(roadId, parkId, level, cl, ev, dz), adj = evAdj(ev, roadId, parkId, level);
+    var bal = f.balance + (adj ? adj.balance : 0) + (dz ? dz.saleDelta : 0);
     return { balance: bal, deficit: bal < 0, agreeCount: c.agreeCount, shortage: !c.enough, success: bal >= 0 && c.enough };
   }
 
@@ -261,10 +286,11 @@
   // cl: 自分で設計したときの近さ(Sprint 12)。autoAgree = おまかせなら賛成は何人か、designShort = 賛成不足が「換地の置き方」のせいか
   // ev: 事業途中のできごと(Sprint 13)。できごとの影響は、収支・納得度に上乗せして数える(ev なしなら従来と同じ)
   //   evDeficit / evShort = 「できごとがなければ」赤字でない / 賛成不足でないのに、できごとの影響でそうなった
-  function rate(roadId, parkId, level, cl, ev) {
-    var o = outlook(roadId, parkId, level, cl, ev), sm = summary(roadId, parkId), f = finance(roadId, parkId, level);
-    var oa = cl ? outlook(roadId, parkId, level, undefined, ev) : o;
-    var hasEv = !!evOpt(ev), ob = hasEv ? outlook(roadId, parkId, level, cl) : o;
+  // dz: 換地設計の影響(Sprint 14)
+  function rate(roadId, parkId, level, cl, ev, dz) {
+    var o = outlook(roadId, parkId, level, cl, ev, dz), sm = summary(roadId, parkId), f = finance(roadId, parkId, level);
+    var oa = cl || dz ? outlook(roadId, parkId, level, undefined, ev, dz ? 'auto' : undefined) : o;
+    var hasEv = !!evOpt(ev), ob = hasEv ? outlook(roadId, parkId, level, cl, null, dz) : o;
     var verdict = o.success ? 'success' : o.deficit && o.shortage ? 'both' : o.deficit ? 'deficit' : 'shortage';
     return {
       verdict: verdict, success: o.success, deficit: o.deficit, shortage: o.shortage,
@@ -275,12 +301,19 @@
       stars: { balance: starBalance(o.balance), consent: starConsent(o.agreeCount), live: starLive(sm.livability) },
     };
   }
+  // おまかせでは成立しないが、換地の置き方を工夫すれば(KUKAKU.design の bestPlace)成立するときの、その置き方と結果。それ以外は null
+  function designRescue(roadId, parkId, level, ev) {
+    if (outlook(roadId, parkId, level, undefined, ev, 'auto').success) return null;
+    var d = K.design.make(roadId, parkId, level), pl = d.bestPlace(ev), z = d.evaluate(pl), o = outlook(roadId, parkId, level, null, ev, z);
+    return o.success ? { placed: pl, dz: z, agreeCount: o.agreeCount, balance: o.balance } : null;
+  }
   // 改善のヒント: 成立する組み合わせのうち、いまの案からの変更がいちばん少ないもの(変える項目の数 → 住みやすさの高さ → 保留地の段階の差の小ささ。道路・公園を削る案より、保留地の調整を先に勧める)
   // 戻り値 { road, park, level, changes: ['reserve' | 'park' | 'road', ...], balance, agreeCount }。成立する組み合わせがなければ null
-  function advice(roadId, parkId, level, ev) {
+  // mode = 'auto': 換地はおまかせとして判定する(画面の結果から呼ぶとき)。省略時は事業計画だけの値
+  function advice(roadId, parkId, level, ev, mode) {
     var best = null;
     ROADS.forEach(function (r) { PARKS.forEach(function (p) { RESERVE_T.forEach(function (t, lv) {
-      var o = outlook(r.id, p.id, lv, undefined, ev);
+      var o = outlook(r.id, p.id, lv, undefined, ev, mode);
       if (!o.success) return;
       var ch = [];
       if (lv !== level) ch.push('reserve');
@@ -320,6 +353,13 @@
     else t = same ? DR.midSame : DR.mid;
     return t.replace('{x}', nameList(far.length ? far : mid)).replace('{m}', mid.length).replace('{a}', r.autoAgree).replace('{n}', r.agreeCount);
   }
+  // 自分で設計したとき(Sprint 14・dz あり)の「換地設計について」の一文: 希望がかなった人数・保留地の処分金・賛成人数
+  function designLineDz(r, dz, roadId, parkId, level) {
+    var DR = K.texts.design.review, az = autoDz(roadId, parkId, level);
+    var w = PEOPLE.filter(function (o) { return dz.wish[o.id]; }).length, wa = PEOPLE.filter(function (o) { return az.wish[o.id]; }).length;
+    var t = r.agreeCount === r.autoAgree ? DR.dzSame : DR.dz;
+    return t.replace('{w}', w).replace('{wa}', wa).replace('{s}', signedYen(dz.saleDelta - az.saleDelta)).replace('{a}', r.autoAgree).replace('{n}', r.agreeCount);
+  }
   // ---- できごと(Sprint 13)の表示用の値と文面 ----
   function signedYen(n) { return (n > 0 ? '+' : n < 0 ? '−' : '±') + yenN(Math.abs(n)) + K.texts.reserve.yen; } // +120万円 / −120万円(符号と文字で示す)
   function evNames(ids, many) { // 4 人まで名前、それより多いときは人数(ほかの人がいるときは「ほかの○人」)
@@ -334,9 +374,9 @@
     return g.map(function (x) { return evNames(x.ids, g.length > 1) + ' ' + (x.delta > 0 ? '+' : '−') + Math.abs(x.delta); }).join('、');
   }
   // 選んだ対応の影響(できごとの画面と結果の講評で共通)。ev の対応を選んでいなければ null
-  function evEffect(roadId, parkId, level, cl, ev) {
+  function evEffect(roadId, parkId, level, cl, ev, dz) {
     if (!evOpt(ev)) return null;
-    var r = rate(roadId, parkId, level, cl, ev), adj = evAdj(ev, roadId, parkId, level);
+    var r = rate(roadId, parkId, level, cl, ev, dz), adj = evAdj(ev, roadId, parkId, level);
     return {
       id: ev.id, opt: ev.opt, adj: adj, rate: r,
       balBefore: r.baseBalance, balAfter: r.balance, dBalance: adj.balance, dText: signedYen(adj.balance),
@@ -344,18 +384,18 @@
     };
   }
   // 成立しないとき、できごとへの対応を変えれば(計画・換地はそのまま)成立する対応。いちばん余裕のあるもの。なければ null
-  function evAlternative(roadId, parkId, level, cl, ev) {
+  function evAlternative(roadId, parkId, level, cl, ev, dz) {
     var best = null;
     EVENT_BY[ev.id].opts.forEach(function (o) {
       if (o.id === ev.opt) return;
-      var x = outlook(roadId, parkId, level, cl, { id: ev.id, opt: o.id });
+      var x = outlook(roadId, parkId, level, cl, { id: ev.id, opt: o.id }, dz);
       if (!x.success) return;
       if (!best || x.agreeCount > best.agreeCount || (x.agreeCount === best.agreeCount && x.balance > best.balance)) best = { opt: o.id, balance: x.balance, agreeCount: x.agreeCount };
     });
     return best;
   }
-  function eventBlock(roadId, parkId, level, cl, ev) { // 結果画面「できごとについて」: 起きたこと・対応の一文と、影響の一文
-    var ET = K.texts.event, RT = ET.result, e = evEffect(roadId, parkId, level, cl, ev), r = e.rate, def = ET.events[ev.id];
+  function eventBlock(roadId, parkId, level, cl, ev, dz) { // 結果画面「できごとについて」: 起きたこと・対応の一文と、影響の一文
+    var ET = K.texts.event, RT = ET.result, e = evEffect(roadId, parkId, level, cl, ev, dz), r = e.rate, def = ET.events[ev.id];
     var tail = r.success ? RT.tailOk : r.evDeficit && r.evShort ? RT.tailBoth : r.evDeficit ? RT.tailDeficit : r.evShort ? RT.tailShort : RT.tailBefore;
     return {
       id: ev.id, opt: ev.opt, heading: RT.heading,
@@ -364,9 +404,10 @@
       money: e.dText, consent: e.consentText, balAfter: e.balAfter, agreeBefore: e.agreeBefore, agreeAfter: e.agreeAfter,
     };
   }
-  function reviewTexts(roadId, parkId, level, cl, ev) {
-    var R5 = K.texts.result, r = rate(roadId, parkId, level, cl, ev), v = r.verdict, ET = K.texts.event;
-    var pens = !!cl && PEOPLE.some(function (o) { return cl[o.id] === 1 || cl[o.id] === 2; });
+  function reviewTexts(roadId, parkId, level, cl, ev, dz) {
+    var R5 = K.texts.result, r = rate(roadId, parkId, level, cl, ev, dz), v = r.verdict, ET = K.texts.event;
+    var self = !!(cl || (dz && dz !== 'auto')), clx = dz && dz !== 'auto' ? dz.cl : cl;
+    var pens = self && PEOPLE.some(function (o) { return clx[o.id] === 1 || clx[o.id] === 2; });
     var vars = { b: yenN(Math.abs(r.balance)), n: r.agreeCount, t: (r.totalT / 10).toFixed(1) };
     var f = function (t) { return t.replace(/\{([a-z])\}/g, function (m, k) { return vars[k]; }); };
     var s2;
@@ -384,16 +425,23 @@
     var sayKey = causeKey || v;
     if (v === 'success' && r.stars.live === 1) sayKey = ROAD_BY[roadId].pts === 0 && PARK_BY[parkId].pts === 0 ? 'successLive' : PARK_BY[parkId].pts === 0 ? 'successLivePark' : 'successLiveRoad';
     var out = { verdict: v, sentences: [f(R5.review1[v]), f(s2)], say: f(R5.says[sayKey]), advice: null };
-    if (cl) { out.designLine = designLine(r, cl); out.designPens = pens; }
-    if (r.hasEvent) out.event = eventBlock(roadId, parkId, level, cl, ev);
+    if (dz && dz !== 'auto') { out.designLine = designLineDz(r, dz, roadId, parkId, level); out.designPens = pens; }
+    else if (cl) { out.designLine = designLine(r, cl); out.designPens = pens; }
+    if (r.hasEvent) out.event = eventBlock(roadId, parkId, level, cl, ev, dz);
     if (v === 'success') { out.hintLabel = R5.hintLabelOk; out.hint = R5.review3Ok; }
     else {
-      var ad = advice(roadId, parkId, level, ev), alt = r.hasEvent ? evAlternative(roadId, parkId, level, cl, ev) : null;
+      var ad = advice(roadId, parkId, level, ev, dz ? 'auto' : undefined), alt = r.hasEvent ? evAlternative(roadId, parkId, level, cl, ev, dz) : null;
       out.advice = ad;
       out.hintLabel = R5.hintLabelFail;
-      if (cl && r.autoSuccess) { // 計画はそのままで、換地を「おまかせ」にすれば成立する(換地の置き方が原因)
+      var rescue = !dz || (self && r.autoSuccess) ? null : designRescue(roadId, parkId, level, ev); // 設計のヒントは、換地を扱う画面(dz あり)だけ
+      if (self && r.autoSuccess) { // 計画はそのままで、換地を「おまかせ」にすれば成立する(換地の置き方が原因)
         out.advice = null; out.hintAuto = true;
         out.hint = K.texts.design.review.hintAuto.replace('{n}', r.autoAgree);
+      } else if (rescue) { // 計画はそのままで、換地の置き方を工夫すれば成立する(Sprint 14・設計書 5.6-5)
+        out.advice = null; out.hintDesign = rescue;
+        out.hint = K.texts.design.review.hintDesign.replace('{n}', rescue.agreeCount).replace('{bal}', R5.hintBalance.replace('{x}', yenN(rescue.balance))).replace('{l}', r.hasEvent ? ET.hintSame : '');
+        if (alt) { out.hint += ET.hintAlt.replace('{o}', ET.events[ev.id].opts[alt.opt].name); out.hintEventAlt = alt; }
+        else if (r.hasEvent) out.hint += ET.hintNoAlt;
       } else if (ad) {
         out.hint = R5.hintFmt.replace('{c}', adviceParts(ad, level)).replace('{bal}', R5.hintBalance.replace('{x}', yenN(ad.balance))).replace('{n}', ad.agreeCount).replace('{l}', (ad.live < r.livability ? (starLive(ad.live) === 1 ? R5.hintLiveLow : R5.hintLiveDown) : '') + (pens ? K.texts.design.review.hintAssume : '') + (r.hasEvent ? ET.hintSame : ''));
         if (alt) { out.hint += ET.hintAlt.replace('{o}', ET.events[ev.id].opts[alt.opt].name); out.hintEventAlt = alt; }
@@ -489,6 +537,7 @@
     defaultPlan: { road: 'std', park: 'mid' },
     summary: summary, finance: finance, layout: layout, verify: verify,
     people: PEOPLE, needVotes: NEED_VOTES, consent: consent, outlook: outlook, faceLevel: faceLevel,
+    wishPts: WISH_PTS, wish: WISH, wishVal: wishVal, autoDz: autoDz, designRescue: designRescue,
     autoLayout: autoLayout, areaAfter: areaAfter, rate: rate, advice: advice, closePen: CLOSE_PEN, reviewTexts: reviewTexts, starBal: STAR_BAL,
     events: EVENTS, eventBy: EVENT_BY, evAdj: evAdj, evEffect: evEffect, evAlternative: evAlternative, pickEvent: pickEvent, evOpt: evOpt, signedYen: signedYen,
   };

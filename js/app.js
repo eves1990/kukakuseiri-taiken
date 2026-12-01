@@ -30,6 +30,7 @@
     scenesDone: false, // 4 場面を最後まで見た(パズルをやり直したあとは、清算金へ直接進む)
     settleSeen: null, // 清算金の画面で、前に見せた結果(置き直したときの比較用)
     design: { mode: null, flash: '' }, // 研修モードのステップ④: 換地の決め方 null(まだ選んでいない) | 'auto'(おまかせ) | 'self'(自分で設計する)
+    designDz: null, // Sprint 14: 自分で設計した置き方の評価(近さ・希望・面積・保留地の処分金の増減)。おまかせのときは null
     designCl: null, // 自分で設計した結果の近さ { 人の id: 0 近い | 1 やや遠い | 2 遠い }。おまかせのときは null
     events: null, // 研修モード: できごとあり(true) / なし(false)。開始時に選ぶ
     event: null, // 研修モード: 今回のプレイで起きたできごと { id, opt(選んだ対応の id。まだなら null) }
@@ -194,7 +195,7 @@
     state.reserve = { level: K.plan.reserveDefault, open: { income: false, expense: false } };
     state.consent = { selected: null };
     state.puzzleShown = false; state.scene = 0; state.scenesDone = false; state.settleSeen = null;
-    state.design = { mode: null, flash: '' }; state.designCl = null;
+    state.design = { mode: null, flash: '' }; state.designCl = null; state.designDz = null;
     state.events = null; state.event = null;
     usePZ(K.puzzle);
     state.selectedId = null;
@@ -759,9 +760,77 @@
   function pzMsgText(tpl, o) {
     o = o || {};
     return tpl.replace('{n}', Object.keys(state.puzzle.placed).length).replace('{name}', o.name || '').replace('{u}', o.u === undefined ? '' : o.u.toFixed(1))
-      .replace('{why}', o.why || '').replace('{tags}', o.tags || '').replace('{close}', o.close || '');
+      .replace('{why}', o.why || '').replace('{tags}', o.tags || '').replace('{close}', o.close || '')
+      .replace('{all}', PZ.pieces.length).replace('{area}', o.area === undefined ? '' : o.area).replace('{wish}', o.wish || '').replace('{s}', o.s || '')
+      .replace('{a}', o.a === undefined ? '' : o.a).replace('{b}', o.b === undefined ? '' : o.b);
   }
-  function pzDims(p) { return state.puzzle.rot[p.id] ? [p.h, p.w] : [p.w, p.h]; }
+  function pzDims(p) { // 研修モード(自分で設計する)で置いたピースは、置いた場所で決まる大きさ(2 段階・Sprint 14)
+    var q = PZ.adv && state.puzzle.placed[p.id];
+    return q ? [q.w, q.h] : state.puzzle.rot[p.id] ? [p.h, p.w] : [p.w, p.h];
+  }
+  function pzBaseDims(p) { return state.puzzle.rot[p.id] ? [p.h, p.w] : [p.w, p.h]; }
+  // ---- Sprint 14: 置き場所の面積・1㎡あたりの価値・希望・保留地の処分金 ----
+  function pzSigned(n) { return (n > 0 ? '+' : n < 0 ? '−' : '±') + yenNum(Math.abs(n)) + T.reserve.yen; }
+  function pzSpotVals(p, q) {
+    var u = PZ.unitAt(q.c, q.r, q.w, q.h), o = { u: u };
+    if (p.reserve) { var one = {}; one[p.id] = q; o.s = pzSigned(PZ.evaluate(one).saleDelta); }
+    else { o.area = PZ.areaAt(p.id, q.c, q.r, q.w, q.h); o.wish = pzWishWord(p, q); }
+    return o;
+  }
+  // 希望の状態の言葉: かなう(★) / かなわない / この計画の盤に希望の場所がない(±0)
+  function pzWishWord(p, q) { return PZ.wishOf(p.id).met(q) ? T.design.wishMet : PZ.wishOk[p.id] ? T.design.wishNo : T.design.wishNone; }
+  function pzWishMark(p, q) { var D4 = T.design; return PZ.wishOf(p.id).met(q) ? D4.wishShort[PZ.wishOf(p.id).kind] : PZ.wishOk[p.id] ? D4.wishNo : D4.wishNone; }
+  // ---- 修正 1 回目(Critical 2): 置いている最中の見込み。まだ置いていないピースは、おまかせの場所として計算 ----
+  function pzProj(over) {
+    var pl = state.plan, lv = state.reserve.level, merged = PZ.autoPlace();
+    Object.keys(state.puzzle.placed).forEach(function (k) { merged[k] = state.puzzle.placed[k]; });
+    if (over) merged[over.pid] = over.spot;
+    var dz = PZ.evaluate(merged);
+    return { dz: dz, c: PL.consent(pl.road, pl.park, lv, null, curEv(), dz), o: PL.outlook(pl.road, pl.park, lv, null, curEv(), dz) };
+  }
+  // 修正 2 回目(Major 1): ドラッグ中の見込みを、ピース(指)の近くに 2 行で出す。盤の下の文は画面の外に出ることがあるため。
+  // ピースの上に場所があれば上、盤の上のほうではピース(タッチのときは指)の下に出し、指を離せば消える(ゴーストと同じ層)
+  function pzDragLabel(g, lines, top, bottom, py, touch) {
+    var k = pzK(), lh = 20 * k, w = 300, hgt = lines.length * lh + 12, x = 30;
+    var y = top - hgt - 6;
+    if (y < 2) y = Math.max(bottom, touch ? py + 18 * k : bottom) + 6; // 上に入らないときは下へ(タッチは指の下)
+    g.appendChild(s('rect', { class: 'pz-banner-bg ok pz-drag-label', x: x, y: y, width: w, height: hgt, rx: 10 }));
+    lines.forEach(function (t, i) { g.appendChild(s('text', { class: 'pz-banner-text pz-drag-text', x: x + w / 2, y: y + 6 + lh * (i + 0.5) }, t)); });
+  }
+  function pzScoreBar(score, agree) { // 納得度の棒(縦線 = 賛成ライン 50)と、数字・賛否の文字
+    var D4 = T.design;
+    return h('div', { class: 'pz-st-score' + (agree ? '' : ' no') },
+      h('span', { class: 'pz-bar', 'aria-hidden': 'true' }, h('span', { class: 'pz-bar-fill', style: 'width:' + score + '%' }), h('span', { class: 'pz-bar-line' })),
+      h('span', { class: 'pz-st-num' }, D4.scoreFmt.replace('{n}', score) + ' ' + (agree ? D4.agree : D4.oppose)));
+  }
+  function pzAdvStatus(box) {
+    var st = state.puzzle, P = PX(), D4 = T.design, pr = pzProj(), all = Object.keys(st.placed).length === PZ.pieces.length;
+    box.appendChild(h('h3', null, P.statusHeading));
+    box.appendChild(h('p', { class: 'pz-proj' + (pr.o.success ? ' ok' : ' ng'), id: 'pz-proj' }, (all ? D4.projDone : D4.projLabel) + ' ',
+      h('b', null, D4.projFmt.replace('{n}', pr.c.agreeCount).replace('{b}', signedMoney(pr.o.balance))), ' ' + (pr.o.success ? '◎' + D4.projOk : '✕' + D4.projNg)));
+    if (!all) box.appendChild(h('p', { class: 'res-small', id: 'pz-proj-note' }, D4.projNote));
+    var ul = h('ul', { class: 'pz-status adv', id: 'pz-status' });
+    PZ.pieces.forEach(function (p) {
+      var q = st.placed[p.id], cl2 = q && !p.reserve ? PZ.closeness(p, q.c, q.r, q.w, q.h).level : -1;
+      var li = h('li', { 'data-pid': p.id, class: (q ? 'done' : '') + (cl2 >= 0 ? ' lv' + cl2 : ''), 'data-close': cl2 >= 0 ? cl2 : null },
+        h('span', { class: 'pz-st-mark', 'aria-hidden': 'true' }, q ? '✓' : '○'),
+        h('span', { class: 'pz-st-name' }, p.owner + ' ' + (p.reserve ? p.area + '㎡' : q ? PZ.areaAt(p.id, q.c, q.r, q.w, q.h) + '㎡' : D4.fromFmt.replace('{a}', p.before))),
+        h('span', { class: 'pz-st-state' }, q ? pzAdvState(p, q, cl2) : P.statusNot + (p.reserve ? '' : ' ' + D4.wishShort[PZ.wishOf(p.id).kind])));
+      if (!p.reserve) { var pe = pr.c.people[PZ.owners.indexOf(p)]; li.appendChild(pzScoreBar(pe.score, pe.agree)); }
+      ul.appendChild(li);
+    });
+    box.appendChild(ul);
+    box.appendChild(h('p', { class: 'res-small' }, D4.lineNote));
+    box.appendChild(h('p', { class: 'pz-sale', id: 'pz-sale' }, D4.saleFmt.replace('{s}', pzSigned(pzSaleTotal()))));
+  }
+  function pzAreaText(p, q) {
+    if (p.reserve || !q) return p.area + '㎡';
+    return PZ.areaAt(p.id, q.c, q.r, q.w, q.h) + '㎡' + (PZ.wishOf(p.id).met(q) ? '★' : '');
+  }
+  function pzSaleTotal() { // 置いた保留地の処分金の増減(おまかせとの差)
+    var az = PL.autoDz(state.plan.road, state.plan.park, state.reserve.level);
+    return PZ.evaluate(state.puzzle.placed).saleDelta - az.saleDelta;
+  }
   function pzK() { var svg = $('pz-svg'); return (svg && parseFloat(svg.style.getPropertyValue('--k'))) || 1.1; }
   function stopPuzzle() {
     clearList(pz.timers);
@@ -879,7 +948,7 @@
       svg.appendChild(s('g', { class: 'pz-slot' + (p.you ? ' you' : ''), id: 'pz-slot-' + p.id },
         s('rect', { class: 'pz-slot-box', x: x + 2, y: sp.y, width: SLOT_W - 4, height: SLOT_W, rx: 8 }),
         s('text', { class: 'pz-slot-name', x: x + SLOT_W / 2, y: sp.y + SLOT_W + 18 }, (p.you ? P.youMark : '') + p.owner),
-        s('text', { class: 'pz-slot-area', x: x + SLOT_W / 2, y: sp.y + SLOT_W + 40 }, p.area + '㎡')));
+        s('text', { class: 'pz-slot-area', x: x + SLOT_W / 2, y: sp.y + SLOT_W + 40 }, PZ.adv && !p.reserve ? T.design.wishShort[PZ.wishOf(p.id).kind] : p.area + '㎡')));
     });
 
     if (PZ.adv) svg.appendChild(s('g', { id: 'pz-links' })); // 元の土地の中心 → 置いた場所の線
@@ -889,8 +958,8 @@
     PZ.pieces.forEach(function (p) {
       function key(e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pzSelect(p.id); pzRotate(p.id); } }
       layer.appendChild(s('g', {
-        class: 'pz-piece' + (p.you ? ' you' : '') + (PZ.adv ? ' c' + p.n : ''), 'data-pid': p.id, tabindex: 0, role: 'button',
-        'aria-label': p.owner + 'さんのピース(' + p.area + '㎡)。ドラッグして置く。Enterで回転', onkeydown: key,
+        class: 'pz-piece' + (p.you ? ' you' : '') + (p.reserve ? ' res' : PZ.adv ? ' c' + p.n : ''), 'data-pid': p.id, tabindex: 0, role: 'button',
+        'aria-label': p.owner + (p.reserve ? '' : 'さん') + 'のピース(' + p.area + '㎡)。ドラッグして置く。Enterで回転', onkeydown: key,
       },
         s('rect', { class: 'pz-hit' }),
         s('rect', { class: 'pz-shape', rx: 3 }),
@@ -902,6 +971,7 @@
     // 元の土地の位置(薄い輪郭)。ピースの上に重ねるが、タッチは通す
     var homes = s('g', { id: 'pz-homes' });
     PZ.pieces.forEach(function (p) {
+      if (p.reserve) return; // 保留地には元の土地がない
       homes.appendChild(s('polygon', { class: 'pz-home' + (p.you ? ' you' : '') + (PZ.adv ? ' c' + p.n : ''), 'data-home': p.id, points: p.outline.map(function (q) { return q.join(','); }).join(' ') }));
     });
     svg.appendChild(homes);
@@ -927,6 +997,7 @@
     if (st.hint) covers.push([PZ.x0 + st.hint.c * C, PZ.y0 + st.hint.r * C, st.hint.w * C, st.hint.h * C]);
     PZ.fixed.forEach(function (f) { covers.push([PZ.x0 + f.c * C, PZ.y0 + f.r * C, f.w * C, f.h * C]); });
     PZ.pieces.forEach(function (p) {
+      if (p.reserve) return;
       var hw = 36 * k, hh = 11 * k, x = p.labelPt[0], y = p.labelPt[1];
       var hidden = covers.some(function (b) { return x + hw > b[0] && x - hw < b[0] + b[2] && y + hh > b[1] && y - hh < b[1] + b[3]; });
       if (hidden) return;
@@ -972,7 +1043,7 @@
   function pzLayout(p, o) {
     var st = state.puzzle, el = document.querySelector('.pz-piece[data-pid="' + p.id + '"]');
     if (!el) return;
-    var d = pzDims(p), placed = st.placed[p.id], C = PZ.cell, k = pzK();
+    var d = (o && o.dm) || pzDims(p), placed = st.placed[p.id], C = PZ.cell, k = pzK();
     var full = !!(o || placed), sc = full ? 1 : TRAY_SCALE;
     var W = d[0] * C * sc, H = d[1] * C * sc, x, y;
     if (o) { x = o.x; y = o.y; }
@@ -989,13 +1060,14 @@
     nm.style.display = ar.style.display = full ? '' : 'none';
     nm.setAttribute('x', W / 2); nm.setAttribute('y', H / 2 - 9 * k);
     ar.setAttribute('x', W / 2); ar.setAttribute('y', H / 2 + 10 * k);
+    if (PZ.adv) ar.textContent = pzAreaText(p, o ? o.spot : placed); // 置き場所の面積(良い場所ほど小さい)と、希望がかなったしるし ★
     el.style.transform = 'translate(' + x + 'px,' + y + 'px)';
     el.classList.toggle('selected', st.selected === p.id);
     el.classList.toggle('placed', !!placed);
     var slot = $('pz-slot-' + p.id);
     if (slot) slot.classList.toggle('done', !!placed);
     if (PZ.adv) { // 置いたピースに、元の位置からの近さの印(◎ 近い / △ やや遠い / ✕ 遠い)をつける
-      var lvl = placed && !o ? PZ.closeness(p, placed.c, placed.r, placed.w, placed.h).level : -1, bd = el.querySelector('.pz-badge');
+      var lvl = placed && !o && !p.reserve ? PZ.closeness(p, placed.c, placed.r, placed.w, placed.h).level : -1, bd = el.querySelector('.pz-badge');
       [0, 1, 2].forEach(function (n) { el.classList.toggle('cl' + n, n === lvl); });
       if (bd) {
         bd.style.display = lvl < 0 ? 'none' : '';
@@ -1028,6 +1100,7 @@
   }
   function pzReason(reason) {
     var P = PX();
+    if (reason === 'far') return { msg: P.msgFar, banner: P.bannerFar }; // 照応の原則(Sprint 14)
     return reason === 'noroad' ? { msg: P.msgNoRoad, banner: P.bannerNoRoad } : reason === 'out' ? { msg: P.msgOut, banner: P.bannerOut } : { msg: P.msgOverlap, banner: P.bannerOverlap };
   }
 
@@ -1067,21 +1140,37 @@
       }
     }
     if (!d.pid) return;
-    var p = PZ.pieceById[d.pid], dm = pzDims(p), C = PZ.cell, pt = pzPoint(e);
+    var p = PZ.pieceById[d.pid], dm = PZ.adv ? pzBaseDims(p) : pzDims(p), C = PZ.cell, pt = pzPoint(e);
     var W = dm[0] * C, H = dm[1] * C;
     var cy = pt.y - (d.touch ? H / 2 + PZ_LIFT_PX * pzK() : 0); // タッチのときは指の少し上にピースを出す
     var x = pt.x - W / 2, y = cy - H / 2;
-    pzLayout(p, { x: x, y: y });
     // どのマスに揃うか(ピースの中心がトレイ側にあれば「トレイにもどす」)
     d.target = null;
     var gh = $('pz-ghost');
     clear(gh);
-    if (y + H / 2 > G.BB + 4) { d.target = { tray: true }; return; }
-    if (x + W <= PZ.x0 || x >= G.BR || y + H <= PZ.y0 || y >= G.BB) return;
+    if (y + H / 2 > G.BB + 4) { pzLayout(p, { x: x, y: y, dm: dm }); d.target = { tray: true }; return; }
+    if (x + W <= PZ.x0 || x >= G.BR || y + H <= PZ.y0 || y >= G.BB) { pzLayout(p, { x: x, y: y, dm: dm }); return; }
     var c = Math.round((x - PZ.x0) / C), r = Math.round((y - PZ.y0) / C);
+    if (PZ.adv) { // 置く場所で、ピースの大きさ(2 段階)が変わる。指の位置を中心に描き直す
+      dm = PZ.dimsAt(d.pid, c, r, state.puzzle.rot[d.pid] || 0);
+      x = pt.x - dm[0] * C / 2; y = cy - dm[1] * C / 2;
+    }
     var res = PZ.check(pzOthers(d.pid), d.pid, c, r, dm[0], dm[1]);
     d.target = { c: c, r: r, w: dm[0], h: dm[1], res: res };
+    pzLayout(p, { x: x, y: y, dm: dm, spot: res.ok ? d.target : null });
+    if (PZ.adv && res.ok) { // ここなら ○○㎡・江口 48→51(修正 1 回目 Critical 2)。マスが変わったときだけ計算し直す
+      var tk = c + ',' + r + ',' + dm[0] + 'x' + dm[1];
+      if (d.lastKey !== tk) {
+        d.lastKey = tk;
+        var v = pzSpotVals(p, d.target), a = pzProj(), b = pzProj({ pid: d.pid, spot: { c: c, r: r, w: dm[0], h: dm[1] } });
+        if (p.reserve) { v.a = signedMoney(a.o.balance); v.b = signedMoney(b.o.balance); }
+        else { var ix = PZ.owners.indexOf(p); v.name = p.owner; v.a = a.c.people[ix].score; v.b = b.c.people[ix].score; }
+        d.lines = [pzMsgText(p.reserve ? PX().dragResL1 : PX().dragL1, v), pzMsgText(p.reserve ? PX().dragResL2 : PX().dragL2, v)];
+        pzSetMsg(d.lines.join(' '));
+      }
+    } else { d.lastKey = null; d.lines = null; }
     gh.appendChild(s('rect', { class: 'pz-ghost ' + (res.ok ? 'ok' : 'ng'), x: PZ.x0 + c * C, y: PZ.y0 + r * C, width: dm[0] * C, height: dm[1] * C, rx: 3 }));
+    if (PZ.adv && res.ok && d.lines) pzDragLabel(gh, d.lines, y, y + dm[1] * C, pt.y, d.touch);
   }
   function pzUp(e) {
     var d = pz.drag;
@@ -1137,20 +1226,23 @@
     pzRefresh();
     var n = Object.keys(st.placed).length;
     var f = PZ.features(c, r, w, h);
-    var cw = PZ.adv ? PZ.closeness(p, c, r, w, h).level : -1;
-    pzSetMsg(pzMsgText(P.msgPlaced, { name: p.owner, close: cw < 0 ? '' : closeName(cw) }));
+    var cw = PZ.adv && !p.reserve ? PZ.closeness(p, c, r, w, h).level : -1, sv = PZ.adv ? pzSpotVals(p, st.placed[p.id]) : {};
+    sv.name = p.owner; sv.close = cw < 0 ? '' : closeName(cw);
+    pzSetMsg(pzMsgText(PZ.adv && p.reserve ? P.msgPlacedRes : P.msgPlaced, sv));
     if (st.stuck) { /* 詰みの案内を pzRefresh が出している */ }
     else if (n === PZ.pieces.length) pzBanner([P.resultHeading], 'ok');
     else if (p.you) pzBanner([P.bannerPlaced, P.bannerUnit.replace('{u}', f.unitPrice.toFixed(1))], 'ok');
-    else if (PZ.adv) pzBanner([P.bannerClose.replace('{name}', p.owner).replace('{close}', closeWord(cw))], cw === 2 ? 'ng' : 'ok');
+    else if (PZ.adv && p.reserve) pzBanner([P.bannerRes.replace('{u}', sv.u.toFixed(1))], 'ok');
+    else if (PZ.adv) pzBanner([P.bannerClose.replace('{name}', p.owner).replace('{close}', closeWord(cw)) + '・' + sv.area + '㎡'], cw === 2 ? 'ng' : 'ok');
     else pzBanner([p.owner + 'さん: ' + P.bannerPlaced], 'ok');
   }
   function pzTapPlace(pt) { // ピースを選んでから、置きたい場所をタップして置く
     var st = state.puzzle, p = PZ.pieceById[st.selected];
     if (!p) return;
-    var dm = pzDims(p), C = PZ.cell;
+    var dm = PZ.adv ? pzBaseDims(p) : pzDims(p), C = PZ.cell;
     if (pt.x < PZ.x0 || pt.x > G.BR || pt.y < PZ.y0 || pt.y > G.BB) return;
     var c = Math.round((pt.x - dm[0] * C / 2 - PZ.x0) / C), r = Math.round((pt.y - dm[1] * C / 2 - PZ.y0) / C);
+    if (PZ.adv) dm = PZ.dimsAt(p.id, c, r, st.rot[p.id] || 0); // 置く場所で大きさが変わる
     var res = PZ.check(pzOthers(p.id), p.id, c, r, dm[0], dm[1]);
     if (res.ok) pzPlace(p, c, r, dm[0], dm[1]);
     else { var rs = pzReason(res.reason); pzSetMsg(rs.msg, true); pzBanner([rs.banner], 'ng'); }
@@ -1164,15 +1256,16 @@
     var st = state.puzzle, p = PZ.pieceById[pid], P = PX();
     var old = pzDims(p), placed = st.placed[pid];
     st.rot[pid] = st.rot[pid] ? 0 : 1;
-    var nd = pzDims(p);
+    var nd = PZ.adv ? pzBaseDims(p) : pzDims(p);
     if (placed) {
       // 中心がずれないように回す。置けなければ左上をそろえて試す。どちらもだめなら回さない
       var tries = [[placed.c + Math.round((old[0] - nd[0]) / 2), placed.r + Math.round((old[1] - nd[1]) / 2)], [placed.c, placed.r]];
       var ok = null, res = null;
       tries.forEach(function (q) {
         if (ok) return;
-        res = PZ.check(pzOthers(pid), pid, q[0], q[1], nd[0], nd[1]);
-        if (res.ok) ok = q;
+        var qd = PZ.adv ? PZ.dimsAt(pid, q[0], q[1], st.rot[pid]) : nd; // 研修モードは、回した先の場所で大きさが決まる
+        res = PZ.check(pzOthers(pid), pid, q[0], q[1], qd[0], qd[1]);
+        if (res.ok) { ok = q; nd = qd; }
       });
       if (!ok) {
         st.rot[pid] = st.rot[pid] ? 0 : 1;
@@ -1207,7 +1300,7 @@
     drawHomeLabels();
     var tags = hn.tags.map(function (t) { return P.tags[t]; }).join(P.tagJoin);
     var why = PZ.adv ? '' : P.hintWhy.replace('{tags}', tags).replace('{u}', hn.unitPrice.toFixed(1));
-    pzSetMsg(pzMsgText(P.hintMsg, { name: p.owner, why: why, close: PZ.adv ? closeName(hn.level) : '' }));
+    pzSetMsg(pzMsgText(PZ.adv && p.reserve ? P.hintMsgRes : P.hintMsg, { name: p.owner, why: why, close: PZ.adv ? closeName(hn.level) : '' }));
   }
   function pzDrawHint() {
     var g = $('pz-hintlayer'), st = state.puzzle;
@@ -1227,6 +1320,12 @@
     pzSetMsg(P.msgReset);
   }
 
+  // 研修モードの状況の一覧(Sprint 14): 地権者は近さと希望、保留地は 1㎡あたりの価値と処分金の増減
+  function pzAdvState(p, q, cl2) {
+    var v = pzSpotVals(p, q);
+    if (p.reserve) return v.u.toFixed(1) + '万円/㎡ ' + v.s;
+    return closeWord(cl2) + ' ' + pzWishMark(p, q) + ' ' + v.u.toFixed(0) + '万円/㎡';
+  }
   // 置けた数・自分の価値・結果の表示を、いまの状態に合わせて作り直す
   function pzRefresh() {
     var st = state.puzzle, P = PX();
@@ -1254,17 +1353,19 @@
     if (st.stuck && !wasStuck) pzBanner([P.stuckBanner1, P.stuckBanner2], 'ng');
     var box = $('pz-status-box');
     clear(box);
+    if (PZ.adv) pzAdvStatus(box); else {
     var ul = h('ul', { class: 'pz-status', id: 'pz-status' });
     PZ.pieces.forEach(function (p) {
       var q = st.placed[p.id], f2 = q ? PZ.features(q.c, q.r, q.w, q.h) : null;
-      var cl2 = q && PZ.adv ? PZ.closeness(p, q.c, q.r, q.w, q.h).level : -1;
+      var cl2 = q && PZ.adv && !p.reserve ? PZ.closeness(p, q.c, q.r, q.w, q.h).level : -1;
       ul.appendChild(h('li', { 'data-pid': p.id, class: (q ? 'done' : '') + (cl2 >= 0 ? ' lv' + cl2 : ''), 'data-close': cl2 >= 0 ? cl2 : null },
         h('span', { class: 'pz-st-mark', 'aria-hidden': 'true' }, q ? '✓' : '○'),
-        h('span', { class: 'pz-st-name' }, p.owner + (p.you ? '(' + P.statusYou + ')' : '') + ' ' + p.area + '㎡'),
-        h('span', { class: 'pz-st-state' }, q ? (PZ.adv ? closeWord(cl2) : P.statusPlaced + ' ' + f2.unitPrice.toFixed(1) + '万円/㎡') : P.statusNot)));
+        h('span', { class: 'pz-st-name' }, p.owner + (p.you ? '(' + P.statusYou + ')' : '') + ' ' + (PZ.adv && q && !p.reserve ? PZ.areaAt(p.id, q.c, q.r, q.w, q.h) : p.area) + '㎡'),
+        h('span', { class: 'pz-st-state' }, q ? (PZ.adv ? pzAdvState(p, q, cl2) : P.statusPlaced + ' ' + f2.unitPrice.toFixed(1) + '万円/㎡') : P.statusNot + (PZ.adv && !p.reserve ? ' ' + T.design.wishShort[PZ.wishOf(p.id).kind] : ''))));
     });
     box.appendChild(h('h3', null, P.statusHeading));
     box.appendChild(ul);
+    }
     // 4 つ置けたときの結果(照応の原則の一言説明つき)
     var res = $('pz-result');
     var wasDone = res.getAttribute('data-done') === '1';
@@ -1339,7 +1440,7 @@
       clear(g);
       PZ.pieces.forEach(function (p) {
         var q = st.placed[p.id];
-        if (!q) return;
+        if (!q || p.reserve) return;
         var lv = PZ.closeness(p, q.c, q.r, q.w, q.h).level;
         g.appendChild(s('line', { class: 'pz-link lv' + lv, stroke: KC_COLORS[p.n - 1].s, x1: PZ.x0 + p.home[0] * C, y1: PZ.y0 + p.home[1] * C, x2: PZ.x0 + (q.c + q.w / 2) * C, y2: PZ.y0 + (q.r + q.h / 2) * C }));
       });
@@ -1351,13 +1452,13 @@
   // 8 つ置けたときの結果: 地権者ごとの近さと納得度(おまかせ → いま)、賛成人数
   function pzAdvResult(res, wasDone) {
     var DR = T.design, pl = state.plan, lv = state.reserve.level, st = state.puzzle;
-    var cl = PZ.closenessAll(st.placed), c0 = PL.consent(pl.road, pl.park, lv, null, curEv()), c1 = PL.consent(pl.road, pl.park, lv, cl, curEv());
+    var dz = PZ.evaluate(st.placed), c0 = PL.consent(pl.road, pl.park, lv, null, curEv(), 'auto'), c1 = PL.consent(pl.road, pl.park, lv, null, curEv(), dz);
     var tb = h('tbody', null);
-    PZ.pieces.forEach(function (p, i) {
-      var a = c0.people[i], b = c1.people[i], l = cl[p.id];
-      tb.appendChild(h('tr', { 'data-pid': p.id, 'data-close': l, class: 'lv' + l },
-        h('th', { scope: 'row', class: 'pz-cl-name' }, p.owner),
-        h('td', { class: 'pz-cl-word' }, closeWord(l)),
+    PZ.owners.forEach(function (p, i) {
+      var a = c0.people[i], b = c1.people[i], l = dz.cl[p.id], w = dz.wish[p.id];
+      tb.appendChild(h('tr', { 'data-pid': p.id, 'data-close': l, 'data-wish': w ? '1' : '0', class: 'lv' + l },
+        h('th', { scope: 'row', class: 'pz-cl-name' }, p.owner, h('span', { class: 'pz-cl-area' }, dz.areas[p.id] + '㎡')),
+        h('td', { class: 'pz-cl-word' }, closeWord(l), h('span', { class: 'pz-cl-wish' + (w ? ' on' : '') }, pzWishMark(p, st.placed[p.id]))),
         h('td', { class: 'pz-cl-score' }, a.score + '→' + b.score),
         h('td', { class: 'pz-cl-vote' + (b.agree ? '' : ' no') }, b.agree ? DR.agree : DR.oppose)));
     });
@@ -1370,6 +1471,8 @@
       h('p', null, DR.resultLead),
       h('h3', null, DR.listHeading), ul,
       h('p', { class: 'pz-cl-sum', id: 'pz-cl-sum' }, sum),
+      h('p', { class: 'pz-sale', id: 'pz-res-sale' }, DR.saleFmt.replace('{s}', pzSigned(pzSaleTotal()))),
+      h('p', { class: 'res-small', id: 'pz-value-kept' }, DR.valueNote),
       h('p', { class: 'pz-rule', id: 'pz-rule' }, h('b', null, T.designPz.resultRuleLabel), ':' + rule.desc)));
     if (!wasDone) later(pz.timers, function () { var c = $('pz-result-card'); if (c && c.scrollIntoView) c.scrollIntoView({ block: 'nearest', behavior: 'auto' }); }, 50);
   }
@@ -2068,7 +2171,7 @@
   // 8 人の表情・納得度・賛成人数、タップで開く詳しい表示、画面下の要約を書き換える
   function refreshConsent() {
     var C = T.consent, pl = state.plan, lv = state.reserve.level;
-    var f = PL.finance(pl.road, pl.park, lv), c = PL.consent(pl.road, pl.park, lv), vars = consentVars(f);
+    var f = PL.finance(pl.road, pl.park, lv), c = PL.consent(pl.road, pl.park, lv, null, null, 'auto'), vars = consentVars(f); // ステップ③はおまかせの見込み(希望の点を含む)
     var byId = {};
     c.people.forEach(function (pe) { byId[pe.id] = pe; });
     var sel = state.consent.selected;
@@ -2199,8 +2302,12 @@
   function curEv() { return state.mode === 'trainee' && state.events && state.event && state.event.opt !== null ? state.event : null; }
   // 結果画面から、その場で換地を「おまかせ」に切り替えて、結果を見なおす(ヒント「おまかせに切り替える」を押せるように)
   function resultToAuto() {
-    state.design = { mode: 'auto', flash: '' }; state.designCl = null; state.puzzle = newPuzzle();
+    state.design = { mode: 'auto', flash: '' }; state.designCl = null; state.designDz = null; state.puzzle = newPuzzle();
     state.step = 5; show('result');
+  }
+  function resultToSelf() { // Sprint 14: 設計のヒントから、同じ計画のまま「自分で設計する」へ(できごと・計画は持ち越す)
+    state.design = { mode: 'self', flash: '' }; state.designCl = null; state.designDz = null; state.puzzle = newPuzzle();
+    state.step = 4; show('kanchi');
   }
   function trAgain() { state.event = null; kanchiBack(); } // 「条件を変えてもう一度」: 新しいできごとを引く
 
@@ -2266,7 +2373,7 @@
     }
     var box = $('ev-effect'), nb = $('ev-next'), nn = $('ev-next-note');
     if (opt === null) { if (box) box.hidden = true; if (nb) nb.disabled = true; if (nn) nn.textContent = E.nextNone; return; }
-    var e = PL.evEffect(pl.road, pl.park, lv, null, state.event), r = e.rate;
+    var e = PL.evEffect(pl.road, pl.park, lv, null, state.event, 'auto'), r = e.rate;
     var bk = r.balance < 0 ? 'deficit' : r.balance > 0 ? 'surplus' : 'even';
     clear(box);
     box.hidden = false;
@@ -2304,7 +2411,7 @@
   ];
   function planStats() { // 選んだ事業計画から、結果に使う値(研修モードの判定・講評・換地設計で共通)
     var pl = state.plan, lv = state.reserve.level;
-    return { f: PL.finance(pl.road, pl.park, lv), rate: PL.rate(pl.road, pl.park, lv, state.designCl, curEv()), names: planNames() };
+    return { f: PL.finance(pl.road, pl.park, lv), rate: PL.rate(pl.road, pl.park, lv, null, curEv(), state.designDz || 'auto'), names: planNames() };
   }
 
   // 換地の決め方(おまかせ / 自分で設計する)。ステップ④の最初に選び、あとからいつでも切り替えられる
@@ -2331,7 +2438,12 @@
     var narrow = PZ.widths.v < 6 || PZ.widths.h.some(function (m) { return m < 6; });
     var legend = h('ul', { class: 'legend' },
       wide ? lg('pz-sw-wide', P.legendWide) : null, narrow ? lg('road', P.legendRoad) : null,
-      lg('pz-sw-park', P.legendPark), lg('pz-sw-free', P.legendFree), lg('pz-sw-home', P.legendHome));
+      lg('pz-sw-park', P.legendPark), lg('pz-sw-res', P.legendRes), lg('pz-sw-free', P.legendFree), lg('pz-sw-home', P.legendHome));
+    var wishList = h('ul', null);
+    PZ.owners.forEach(function (p) { wishList.appendChild(h('li', { 'data-pid': p.id }, h('b', null, p.owner), ' ' + D4.wishShort[PZ.wishOf(p.id).kind].charAt(0) + D4.wishName[PZ.wishOf(p.id).kind] + (PZ.wishOk[p.id] ? '' : '(' + D4.wishNone + ')'))); });
+    var wishGuide = h('div', { class: 'pz-guide', id: 'pz-wishguide' },
+      h('h3', null, D4.wishHeading), h('p', null, D4.wishLead.replace('{w}', PL.wish.P1[0]).replace('{x}', PL.wish.P1[1])), wishList,
+      h('p', { class: 'res-small' }, D4.valueNote), h('p', { class: 'res-small' }, D4.resNote));
     var closeList = h('ul', null);
     D4.close.forEach(function (c, i) {
       closeList.appendChild(h('li', { class: 'lv' + i, 'data-close': i }, h('span', { class: 'pz-cl-mark lv' + i, 'aria-hidden': 'true' }, c.mark), h('b', null, c.name), ' ' + c.desc));
@@ -2353,7 +2465,7 @@
         h('button', { class: 'btn secondary', type: 'button', id: 'pz-reset', onclick: pzReset }, P.reset)),
       h('button', { class: 'btn secondary next-btn', type: 'button', id: 'design-to-auto', onclick: function () { kanchiSetMode('auto'); } }, K4.switchAuto),
       h('p', { class: 'pz-msg', id: 'pz-msg', 'aria-live': 'polite' }, ''),
-      legend, guide,
+      legend, guide, wishGuide,
       h('div', { id: 'pz-status-box' }),
       h('div', { id: 'pz-result' }));
     var ruleCard = h('section', { class: 'result-card kc-rule', id: 'kanchi-rule' },
@@ -2365,12 +2477,15 @@
 
   // 結果画面の「換地設計について」: 一文の講評と、8 人の近さ
   function renderDesignReview(rv) {
-    var DR = T.design.review, cl = state.designCl, ul = h('ul', { class: 'rs-close-list', id: 'rs-close-list' });
+    var DR = T.design.review, D4 = T.design, dz = state.designDz, cl = dz.cl, ul = h('ul', { class: 'rs-close-list', id: 'rs-close-list' });
+    var PZd = K.design.make(state.plan.road, state.plan.park, state.reserve.level);
     PL.people.forEach(function (o) {
-      var l = cl[o.id];
-      ul.appendChild(h('li', { class: 'lv' + l, 'data-close': l }, h('b', null, o.owner), ' ', h('span', null, DR.marks[l] + DR.close[l])));
+      var l = cl[o.id], kind = PZd.wishOf(o.id).kind;
+      ul.appendChild(h('li', { class: 'lv' + l, 'data-close': l, 'data-wish': dz.wish[o.id] ? '1' : '0' }, h('b', null, o.owner), ' ',
+        h('span', null, DR.marks[l] + DR.close[l] + ' ' + (dz.wish[o.id] ? D4.wishShort[kind] : PZd.wishOk[o.id] ? D4.wishNo : D4.wishNone) + ' ' + dz.areas[o.id] + '㎡')));
     });
-    return h('div', { class: 'rs-design', id: 'rs-design' }, h('b', null, DR.heading), h('p', { id: 'rs-design-line' }, rv.designLine), ul);
+    return h('div', { class: 'rs-design', id: 'rs-design' }, h('b', null, DR.heading), h('p', { id: 'rs-design-line' }, rv.designLine), ul,
+      h('p', { class: 'res-small', id: 'rs-value-kept' }, D4.valueNote));
   }
 
   function renderKanchi() {
@@ -2383,38 +2498,44 @@
         h('button', { class: 'menu-btn', type: 'button', id: 'menu-btn', onclick: openMenu }, T.menu.button)),
       renderProgress());
     function sw(cls) { return h('span', { class: 'sw ' + cls }); }
-    var mode = state.design.mode, auto = mode === 'auto' ? PL.autoLayout(state.plan.road, state.plan.park) : null;
+    var mode = state.design.mode, auto = mode === 'auto';
+    // 修正 1 回目(Major 1): おまかせの図は、面積・希望の計算元と同じ盤(自分で設計するの盤)に、おまかせの置き方(autoPlace)を描く
+    var PZa = auto ? K.design.make(pl.road, pl.park, state.reserve.level) : null, apl = auto ? PZa.autoPlace() : null;
     var mapCard = !auto ? null : h('section', { class: 'genpo-card', id: 'kanchi-map' },
       h('h2', null, K4.mapHeading),
-      h('div', { class: 'map-wrap' }, renderKanchiSvg(auto)),
+      h('div', { class: 'map-wrap' }, renderAutoBoard(PZa, apl)),
       h('ul', { class: 'legend' },
         h('li', null, sw('kc-sw-new'), K4.legendNew),
-        h('li', null, sw('kc-sw-home'), K4.legendHome),
-        h('li', null, sw('kc-sw-link'), K4.legendLink),
-        h('li', null, sw('kc-sw-other'), K4.legendOther),
-        h('li', null, sw('planroad'), K4.legendRoad),
-        h('li', null, sw('planpark'), K4.legendPark)),
+        h('li', null, sw('pz-sw-home'), K4.legendHome),
+        h('li', null, sw('pz-sw-res'), T.designPz.legendRes),
+        h('li', null, sw('road'), K4.legendRoad),
+        h('li', null, sw('pz-sw-park'), K4.legendPark)),
       h('p', { class: 'map-model-note' }, K4.note));
     var ruleCard = h('section', { class: 'result-card kc-rule', id: 'kanchi-rule' },
       h('h2', null, rich(K4.ruleHeading, host)),
       h('p', null, rich(K4.rule, host)),
       h('p', { class: 'kc-rule-here' }, K4.ruleHere));
     var list = h('ol', { class: 'kc-list', id: 'kanchi-list' });
-    (auto ? auto.assign : []).forEach(function (a) {
-      var p = D.parcels.filter(function (q) { return q.id === a.id; })[0];
+    // Sprint 14: 面積は評価式(良い場所ほど小さい・価値は同じ)。希望と面積は、自分で設計する盤でのおまかせの置き方(autoPlace)で計算
+    var az = auto ? PL.autoDz(pl.road, pl.park, state.reserve.level) : null;
+    (auto ? PZa.owners : []).forEach(function (pc) {
+      var q = apl[pc.id], a = { id: pc.id, n: pc.n, owner: pc.owner, near: PZa.closeness(pc, q.c, q.r, q.w, q.h).dist < 35 ? 0 : 1 };
+      var p = D.parcels.filter(function (x) { return x.id === a.id; })[0], wk = PZa.wishOf(a.id).kind;
       var col = KC_COLORS[a.n - 1];
       list.appendChild(h('li', { 'data-person': a.id, 'data-near': a.near },
         h('span', { class: 'kc-num', style: 'background:' + col.f + ';border-color:' + col.s, 'aria-hidden': 'true' }, String(a.n)),
         h('div', { class: 'kc-row' },
           h('div', { class: 'kc-row-line' }, h('b', null, fill(T.consent.nameFmt, { n: a.owner })),
-            h('span', { class: 'kc-area' }, fill(K4.areaFmt, { a: p.area, b: PL.areaAfter(p.area, st.f.totalT) }))),
-          h('div', { class: 'kc-near' }, K4.near[a.near]))));
+            h('span', { class: 'kc-area' }, fill(K4.areaFmt, { a: p.area, b: az.areas[a.id] }))),
+          h('div', { class: 'kc-near' }, K4.near[a.near]),
+          h('div', { class: 'kc-wish', 'data-wish': az.wish[a.id] ? '1' : '0' }, K4.wishFmt.replace('{w}', T.design.wishName[wk]).replace('{m}', az.wish[a.id] ? T.design.wishMet : az.wishOk[a.id] ? T.design.wishNo : T.design.wishNone)))));
     });
     var listCard = h('section', { class: 'genpo-card', id: 'kanchi-listcard' },
       h('h2', null, K4.listHeading),
       h('p', { class: 'lead' }, K4.listLead),
       list,
-      h('p', { class: 'res-small kc-area-note' }, fill(K4.areaNote, { t: (st.f.totalT / 10).toFixed(1) })));
+      auto ? h('p', { class: 'kc-wish-sum', id: 'kanchi-wish-sum' }, K4.wishSum.replace('{n}', PL.people.filter(function (o) { return az.wish[o.id]; }).length)) : null,
+      h('p', { class: 'res-small kc-area-note' }, K4.areaNote.replace('{r}', auto ? PZa.ratio.toFixed(3) : '')));
     var flash = state.design.flash; state.design.flash = '';
     var body = h('main', { class: 'screen-body plan-screen' },
       h('p', { class: 'plan-intro', id: 'kanchi-intro' }, rich(K4.intro, host, { auto: true })),
@@ -2434,10 +2555,11 @@
     if (state.design.mode === 'self') {
       if (Object.keys(state.puzzle.placed).length < PZ.pieces.length) return;
       state.designCl = PZ.closenessAll(state.puzzle.placed);
-    } else state.designCl = null;
+      state.designDz = PZ.evaluate(state.puzzle.placed);
+    } else { state.designCl = null; state.designDz = null; }
     state.step = 5; show('result');
   }
-  function kanchiResetDesign() { state.design = { mode: null, flash: '' }; state.designCl = null; state.puzzle = newPuzzle(); }
+  function kanchiResetDesign() { state.design = { mode: null, flash: '' }; state.designCl = null; state.designDz = null; state.puzzle = newPuzzle(); }
   function kanchiBack() { kanchiResetDesign(); state.step = 3; show('reserve'); } // 事業計画が変わると盤も変わるので、置いたピースは持ち越さない
   // 換地の決め方を切り替える。自分で設計する途中(1 つでも置いた)でおまかせに切り替えるときは、置いたピースが消えるので確認を出す
   function kanchiSetMode(mode) {
@@ -2447,7 +2569,7 @@
     kanchiApply(mode, cur === 'self' && mode === 'auto' ? T.design.switched : '');
   }
   function kanchiApply(mode, flash) {
-    state.design.mode = mode; state.design.flash = flash || ''; state.puzzle = newPuzzle(); state.designCl = null;
+    state.design.mode = mode; state.design.flash = flash || ''; state.puzzle = newPuzzle(); state.designCl = null; state.designDz = null;
     show('kanchi');
     var t = $(mode === 'self' ? 'design-intro' : flash ? 'kanchi-flash' : 'kanchi-map');
     if (t) window.scrollTo(0, Math.max(0, t.getBoundingClientRect().top + window.pageYOffset - 8));
@@ -2466,6 +2588,34 @@
     $('switch-cancel').focus();
   }
 
+
+  // おまかせの置き方を、自分で設計するの盤と同じ図で描く(修正 1 回目・操作はできない)
+  function renderAutoBoard(d, placed) {
+    var keep = PZ; PZ = d;
+    var c0 = d.x0, r0 = d.y0, C = d.cell, H = r0 * 2 + d.rows * C;
+    var svg = s('svg', { class: 'map-svg pz-svg kc-autoboard', id: 'kanchi-svg', viewBox: '0 0 360 ' + H, role: 'img', 'aria-label': T.kanchi.mapLabel });
+    svg.appendChild(s('defs', null, s('pattern', { id: 'kc-res-pat', width: 8, height: 8, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' },
+      s('rect', { width: 8, height: 8, fill: '#e5d6f3' }), s('line', { x1: 0, y1: 0, x2: 0, y2: 8, stroke: '#7b3fa0', 'stroke-width': 2.5 }))));
+    svg.appendChild(s('rect', { x: 0, y: 0, width: 360, height: H, fill: '#faf8f0' }));
+    var board = s('g', null);
+    function cellRect(c, r, w, hh, attrs) { var a = { x: c0 + c * C, y: r0 + r * C, width: w * C, height: hh * C }; Object.keys(attrs).forEach(function (k) { a[k] = attrs[k]; }); return s('rect', a); }
+    for (var r = 0; r < d.rows; r++) for (var c = 0; c < d.cols; c++) if (d.ch(c, r) === '.') board.appendChild(cellRect(c, r, 1, 1, { class: 'pz-cell' }));
+    pzAdvBoard(board, cellRect);
+    board.appendChild(s('rect', { class: 'pz-frame', x: c0, y: r0, width: d.cols * C, height: d.rows * C }));
+    svg.appendChild(board);
+    d.pieces.forEach(function (p) {
+      var q = placed[p.id];
+      var g = s('g', { class: 'pz-piece placed ' + (p.reserve ? 'res' : 'c' + p.n), 'data-auto': p.id, transform: 'translate(' + (c0 + q.c * C) + ',' + (r0 + q.r * C) + ')' },
+        s('rect', { class: 'pz-shape', rx: 3, width: q.w * C, height: q.h * C }),
+        s('text', { class: 'pz-name', x: q.w * C / 2, y: q.h * C / 2 - 4 }, p.owner),
+        s('text', { class: 'pz-area', x: q.w * C / 2, y: q.h * C / 2 + 14 }, p.reserve ? p.area + '㎡' : d.areaAt(p.id, q.c, q.r, q.w, q.h) + '㎡' + (d.wishOf(p.id).met(q) ? '★' : '')));
+      if (p.reserve) g.querySelector('.pz-shape').setAttribute('fill', 'url(#kc-res-pat)');
+      svg.appendChild(g);
+    });
+    d.owners.forEach(function (p) { svg.appendChild(s('polygon', { class: 'pz-home c' + p.n, points: p.outline.map(function (q) { return q.join(','); }).join(' ') })); });
+    PZ = keep;
+    return svg;
+  }
 
   // 整理後の町(ステップ②のプレビューと同じ図)に、8 人の換地と、元の土地との対応を重ねる
   function renderKanchiSvg(auto) {
@@ -2547,7 +2697,7 @@
   }
   function starText(n) { var o = ''; for (var i = 1; i <= 3; i++) o += i <= n ? '★' : '☆'; return o; }
   function renderTrResult() {
-    var R5 = T.result, st = planStats(), r = st.rate, f = st.f, V = R5.verdicts[r.verdict], rv = PL.reviewTexts(state.plan.road, state.plan.park, state.reserve.level, state.designCl, curEv());
+    var R5 = T.result, st = planStats(), r = st.rate, f = st.f, V = R5.verdicts[r.verdict], rv = PL.reviewTexts(state.plan.road, state.plan.park, state.reserve.level, null, curEv(), state.designDz || 'auto');
     state.step = 5;
     var header = h('header', { class: 'header' },
       h('div', { class: 'topbar' },
@@ -2581,9 +2731,10 @@
       h('h2', null, R5.reviewHeading),
       h('p', { class: 'rs-review-text', id: 'rs-review-text' }, rv.sentences.join('')),
       rv.event ? renderEventReview(rv.event) : null,
-      state.designCl ? renderDesignReview(rv) : null,
+      state.designDz ? renderDesignReview(rv) : null,
       h('div', { class: 'rs-hint' + (r.success ? ' ok' : ''), id: 'rs-hint' }, h('b', null, rv.hintLabel), h('p', null, rv.hint),
-        rv.hintAuto ? h('button', { class: 'btn secondary rs-hint-btn', type: 'button', id: 'rs-to-auto', onclick: resultToAuto }, T.design.review.hintAutoBtn) : null),
+        rv.hintAuto ? h('button', { class: 'btn secondary rs-hint-btn', type: 'button', id: 'rs-to-auto', onclick: resultToAuto }, T.design.review.hintAutoBtn) : null,
+        rv.hintDesign ? h('button', { class: 'btn secondary rs-hint-btn', type: 'button', id: 'rs-to-self', onclick: resultToSelf }, T.design.review.hintDesignBtn) : null),
       h('div', { class: 'rs-say', id: 'rs-say' }, h('b', null, R5.sayHeading), h('p', null, '「' + rv.say + '」')),
       foldBox('rs-starrule', R5.starRuleOpen, h('p', { class: 'res-small' }, R5.starRule)));
     // 残りの事業の流れ(タイムライン)
