@@ -98,6 +98,9 @@
   g.KUKAKU.town = {
     genpo: { publicRate: PUBLIC_RATE, reserveRate: RESERVE_RATE, rows: genpoRows, byId: genpoById, total: genpoTotal },
     issueSpots: issueSpots,
+    // 土地・道そのものをタップしても困りごとが見つかる(課題発見の改善)
+    issueParcels: { P4: 'noroad', P1: 'shape', P3: 'shape', P5: 'shape' }, // 道に接しない江口さん / 使いにくい形の青木・上田・小野さん
+    issueRoads: { Ra: 'fire', Rb: 'fire', Rc: 'fire' }, // 行き止まりの細い道
     viewBox: [0, 0, 360, 456],
     district: [10, 10, 340, 420],
     areaScale: AREA_SCALE,

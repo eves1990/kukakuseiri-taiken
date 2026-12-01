@@ -910,3 +910,8 @@ rect.hotspot:focus-visible { stroke: #1a5fd0; stroke-width: 3; }
 .kc-autoboard .pz-piece { pointer-events: none; }
 .pz-status.adv .pz-st-state { flex-basis: 100%; text-align: left; padding-left: 30px; }
 .pz-drag-label, .pz-drag-text { pointer-events: none; }
+
+/* ---- 課題発見の改善: 土地・道・空き地のタップで困りごとが見つかる ---- */
+.road-issue, .deadend-mark, .map-ground { cursor: pointer; }
+.map-svg .deadend-mark .dead-label { pointer-events: auto; }
+.issue-parcel-title { margin: 12px 0 6px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 18px; }

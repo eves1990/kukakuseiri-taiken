@@ -500,8 +500,10 @@
     }
   }
 
-  function openIssue(id) {
+  // parcelId を渡すと、困りごとの説明の下に、その土地の情報も出す(土地をタップして見つけたとき)
+  function openIssue(id, parcelId) {
     var it = T.issues.filter(function (x) { return x.id === id; })[0];
+    var parcel = parcelId ? D.parcels.filter(function (x) { return x.id === parcelId; })[0] : null;
     if (!it) return;
     var DT = T.discover[state.mode];
     var newly = !state.found[id];
@@ -519,6 +521,8 @@
       h('h2', { id: 'issue-title' }, it.title[state.mode]),
       h('p', { class: 'issue-text', id: 'issue-text' }, rich(it.text[state.mode], host, { auto: true })),
       host,
+      parcel ? h('h3', { class: 'issue-parcel-title', id: 'issue-parcel' }, parcel.owner + 'さんの土地', isYou(parcel) ? h('span', { class: 'you-tag' }, T.panel.you) : null) : null,
+      parcel ? parcelInfo(parcel) : null,
       h('button', { class: 'btn', type: 'button', id: 'issue-close', onclick: closeIssue }, T.discover.close));
     var ov = h('div', { class: 'overlay sheet', id: 'issue-overlay', onclick: function (e) { if (e.target === ov) closeIssue(); } }, card);
     var layer = overlayLayer();
@@ -2773,14 +2777,15 @@
     svg.appendChild(s('defs', null,
       s('pattern', { id: 'hatch', width: 7, height: 7, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' },
         s('line', { x1: 0, y1: 0, x2: 0, y2: 7, stroke: '#c9a21c', 'stroke-width': 1.5 }))));
-    svg.appendChild(s('rect', { x: 0, y: 0, width: vb[2], height: vb[3], fill: '#faf8f0' }));
+    // 地図の空き地(土地・道のない所)。課題発見の画面でタップすると「公園・広場がない」が見つかる
+    svg.appendChild(s('rect', { class: 'map-ground', x: 0, y: 0, width: vb[2], height: vb[3], fill: '#faf8f0', onclick: function () { if (state.screen === 'map') openIssue('park'); } }));
     var d = D.district;
     svg.appendChild(s('rect', { class: 'district', x: d[0], y: d[1], width: d[2], height: d[3] }));
 
-    // 道
+    // 道(行き止まりの道は、課題発見の画面でタップすると「消防車…」が見つかる)
     D.roads.forEach(function (r) {
-      var q = r.rect;
-      svg.appendChild(s('rect', { class: 'road', x: q[0], y: q[1], width: q[2], height: q[3], 'data-road': r.id }));
+      var q = r.rect, iss = D.issueRoads[r.id];
+      svg.appendChild(s('rect', { class: 'road' + (iss ? ' road-issue' : ''), x: q[0], y: q[1], width: q[2], height: q[3], 'data-road': r.id, onclick: iss ? function () { if (state.screen === 'map') openIssue(iss); } : null }));
       var cx = q[0] + q[2] / 2, cy = q[1] + q[3] / 2;
       var label = '道幅' + r.width + 'm';
       if (q[2] > q[3]) {
@@ -2799,7 +2804,7 @@
     D.roads.forEach(function (r) {
       if (!r.deadEnd) return;
       var q = r.rect, e = r.deadEnd;
-      var g = s('g', { 'data-deadend': r.id });
+      var g = s('g', { 'data-deadend': r.id, class: 'deadend-mark', onclick: function () { if (state.screen === 'map') openIssue('fire'); } });
       g.appendChild(s('line', { class: 'dead-mark', x1: q[0] - 2, y1: e.y, x2: q[0] + q[2] + 2, y2: e.y }));
       g.appendChild(s('text', { class: 'dead-label', x: e.labelX, y: e.labelY, 'text-anchor': e.anchor }, '✕' + T.map.deadEnd));
       svg.appendChild(g);
@@ -2869,21 +2874,15 @@
   function openPanel(id) {
     var p = D.parcels.filter(function (x) { return x.id === id; })[0];
     if (!p) return;
+    // 課題発見の画面では、困りごとのある土地をタップすると、その困りごとを見つけたことにする(土地の情報も同じ画面に出す)
+    if (state.screen === 'map' && D.issueParcels[id]) { openIssue(D.issueParcels[id], id); return; }
     state.selectedId = id;
     refreshSelection();
     var P = T.panel;
     var you = isYou(p);
-    var shapeText = p.shape === 'good' ? P.shapeGood : P.shapePoor + '(' + p.shapeNote + ')';
-    var roadText = p.roadWidth === null ? P.roadNone : p.roadWidth + 'm';
     var card = h('div', { class: 'sheet-card', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'panel-title', id: 'parcel-panel', 'data-parcel': id },
       h('h2', { id: 'panel-title' }, p.owner + 'さんの土地', you ? h('span', { class: 'you-tag' }, P.you) : null),
-      h('dl', { class: 'info-list' },
-        h('dt', null, P.owner), h('dd', { 'data-field': 'owner' }, p.owner + 'さん' + (you ? '(' + P.you + ')' : '')),
-        h('dt', null, P.area), h('dd', { 'data-field': 'area' }, p.area + '㎡'),
-        h('dt', null, P.shape), h('dd', { 'data-field': 'shape' }, shapeText),
-        h('dt', null, P.road), h('dd', { 'data-field': 'road' }, roadText),
-        h('dt', null, P.unitPrice), h('dd', { 'data-field': 'unitPrice' }, p.unitPrice.toFixed(1) + '万円'),
-        h('dt', null, P.total), h('dd', { class: 'total', 'data-field': 'total' }, p.totalValue + '万円')),
+      parcelInfo(p),
       h('p', { class: 'info-note' }, P.note),
       h('button', { class: 'btn', type: 'button', id: 'panel-close', onclick: closePanel }, P.close));
     var ov = h('div', { class: 'overlay sheet', id: 'panel-overlay', onclick: function (e) { if (e.target === ov) closePanel(); } }, card);
@@ -2891,6 +2890,19 @@
     clear(layer);
     layer.appendChild(ov);
     document.getElementById('panel-close').focus();
+  }
+  // 土地の情報(持ち主・面積・形・接する道の幅・1㎡あたりの価値・土地全体の価値)
+  function parcelInfo(p) {
+    var P = T.panel, you = isYou(p);
+    var shapeText = p.shape === 'good' ? P.shapeGood : P.shapePoor + '(' + p.shapeNote + ')';
+    var roadText = p.roadWidth === null ? P.roadNone : p.roadWidth + 'm';
+    return h('dl', { class: 'info-list' },
+        h('dt', null, P.owner), h('dd', { 'data-field': 'owner' }, p.owner + 'さん' + (you ? '(' + P.you + ')' : '')),
+        h('dt', null, P.area), h('dd', { 'data-field': 'area' }, p.area + '㎡'),
+        h('dt', null, P.shape), h('dd', { 'data-field': 'shape' }, shapeText),
+        h('dt', null, P.road), h('dd', { 'data-field': 'road' }, roadText),
+        h('dt', null, P.unitPrice), h('dd', { 'data-field': 'unitPrice' }, p.unitPrice.toFixed(1) + '万円'),
+        h('dt', null, P.total), h('dd', { class: 'total', 'data-field': 'total' }, p.totalValue + '万円'));
   }
 
   function closePanel() {
