@@ -9,7 +9,7 @@
   var root = document.getElementById('app');
 
   var state = {
-    screen: 'title', // 'title' | 'notice' | 'map' | 'wip'
+    screen: 'title', // 'title' | 'notice' | 'map' | ... | 'kanchi' | 'result'
     mode: null, // 'owner' | 'trainee'
     step: 1, // 1 始まり
     dialogIndex: 0,
@@ -20,12 +20,17 @@
     hintOn: false, // 30 秒発見がなく、未発見の場所を点滅させている
     justCompleted: false,
     seen: {}, // 1 回のプレイで、ヒントを表示済みの用語
+    plan: { road: 'std', park: 'mid' }, // 研修モード: 事業計画で選んだ案(次のステップに引き継ぐ)
+    reserve: { level: 2, open: { income: false, expense: false } }, // 研修モード: 保留地の段階と、内訳の開閉(事業計画に戻っても保持)
+    consent: { selected: null }, // 研修モード: 納得度で、タップして詳しく見ている地権者
     puzzleIndex: 0, // ステップ③のセリフの位置
     puzzle: newPuzzle(), // 換地パズルの途中経過(置いた位置・向き・選択)
     puzzleShown: false, // パズルの盤を出した(「パズルをはじめる」を押した)
     scene: 0, // ステップ④⑤の場面(0〜3)
     scenesDone: false, // 4 場面を最後まで見た(パズルをやり直したあとは、清算金へ直接進む)
     settleSeen: null, // 清算金の画面で、前に見せた結果(置き直したときの比較用)
+    design: { mode: null, flash: '' }, // 研修モードのステップ④: 換地の決め方 null(まだ選んでいない) | 'auto'(おまかせ) | 'self'(自分で設計する)
+    designCl: null, // 自分で設計した結果の近さ { 人の id: 0 近い | 1 やや遠い | 2 遠い }。おまかせのときは null
   };
   function newPuzzle() { return { placed: {}, rot: {}, selected: null, hint: null, stuck: false }; }
   var hintTimer = null;
@@ -69,7 +74,7 @@
     var span = h('span', { class: 'rich' });
     K.glossary.tokenize(text, o.self).forEach(function (t) {
       if (t.term) {
-        function open(e) { e.stopPropagation(); showHint(host, [t.term], !!o.inHint); }
+        function open(e) { e.stopPropagation(); showHint(host, [t.term], !!o.inHint, true); }
         span.appendChild(h('span', {
           class: 'term', role: 'button', tabindex: 0, 'data-term': t.term, 'aria-label': t.term + 'の説明を見る',
           onclick: open,
@@ -87,11 +92,16 @@
     host._cur = null; host._hist = [];
     clear(host);
   }
-  function showHint(host, terms, fromHint) {
+  function showHint(host, terms, fromHint, userTap) {
     if (fromHint && host._cur) (host._hist = host._hist || []).push(host._cur);
     else host._hist = [];
     host._cur = terms;
     drawHint(host);
+    // タップで開いたヒントが画面の外に出たときは、見える位置までスクロールする(下の固定表示にかくれない余白つき)
+    if (userTap && host.scrollIntoView) {
+      var r = host.getBoundingClientRect();
+      if (r.top < 0 || r.bottom > window.innerHeight - 100) host.scrollIntoView({ block: 'nearest' });
+    }
   }
   function drawHint(host) {
     var TH = T.hint;
@@ -144,14 +154,17 @@
     clear(root);
     root.appendChild(h('div', { id: 'overlay-layer' }));
     stopGenpo(); stopPuzzle(); stopKouji();
-    var el = screen === 'title' ? renderTitle() : screen === 'notice' ? renderNotice() : screen === 'wip' ? renderWip() : screen === 'genpo' ? renderGenpo() : screen === 'puzzle' ? renderPuzzle() : screen === 'kouji' ? renderKouji() : screen === 'seisan' ? renderSeisan() : screen === 'finish' ? renderFinish() : renderMap();
+    var el = screen === 'title' ? renderTitle() : screen === 'notice' ? renderNotice() : screen === 'kanchi' ? renderKanchi() : screen === 'result' ? renderTrResult() : screen === 'briefing' ? renderBriefing() : screen === 'genpo' ? renderGenpo() : screen === 'puzzle' ? renderPuzzle() : screen === 'kouji' ? renderKouji() : screen === 'seisan' ? renderSeisan() : screen === 'finish' ? renderFinish() : screen === 'plan' ? renderPlan() : screen === 'reserve' ? renderReserve() : renderMap();
     root.insertBefore(el, root.firstChild);
     window.scrollTo(0, 0);
     if (screen === 'map') { refreshDiscovery(); startHintTimer(); }
+    if (screen === 'briefing') refreshBriefing();
+    if (screen === 'plan') refreshPlan();
+    if (screen === 'reserve') refreshReserve();
     updateMapScale();
     flushAuto();
     if (screen === 'genpo') startGenpo();
-    if (screen === 'puzzle') startPuzzle();
+    if (screen === 'puzzle' || (screen === 'kanchi' && state.design.mode === 'self')) startPuzzle();
     if (screen === 'kouji') startKouji();
   }
 
@@ -174,8 +187,14 @@
     state.mode = mode;
     state.step = 1;
     state.dialogIndex = 0; state.genpoIndex = 0; state.puzzleIndex = 0; state.puzzle = newPuzzle();
+    state.plan = { road: K.plan.defaultPlan.road, park: K.plan.defaultPlan.park };
+    state.reserve = { level: K.plan.reserveDefault, open: { income: false, expense: false } };
+    state.consent = { selected: null };
     state.puzzleShown = false; state.scene = 0; state.scenesDone = false; state.settleSeen = null;
+    state.design = { mode: null, flash: '' }; state.designCl = null;
+    usePZ(K.puzzle);
     state.selectedId = null;
+    state.briefing = { asked: {}, open: null };
     state.found = {}; state.skipped = false; state.hintOn = false; state.justCompleted = false; state.seen = {};
     show('notice');
   }
@@ -349,9 +368,59 @@
     if (c && c.scrollIntoView) c.scrollIntoView({ block: 'nearest', behavior: 'auto' });
   }
   function goNext() {
-    state.step = 2;
-    if (state.mode === 'owner') { state.genpoIndex = 0; show('genpo'); } // 研修モードのステップ②は後続スプリント
-    else show('wip');
+    if (state.mode === 'owner') { state.step = 1; show('briefing'); } // 地権者モード: ステップ①の後半(説明会)へ
+    else { state.step = 2; show('plan'); } // 研修モード: ステップ②は事業計画
+  }
+
+  // ---------- 説明会で疑問を聞く(地権者モード ステップ①の後半) ----------
+  function askedCount() { return T.briefing.questions.filter(function (q) { return state.briefing.asked[q.id]; }).length; }
+  function renderBriefing() {
+    var B = T.briefing;
+    var header = h('header', { class: 'header' },
+      h('div', { class: 'topbar' },
+        h('h1', { class: 'map-title' }, B.heading),
+        h('button', { class: 'menu-btn', type: 'button', id: 'menu-btn', onclick: openMenu }, T.menu.button)),
+      renderProgress());
+    var list = h('ul', { class: 'bf-list', id: 'bf-list' });
+    var body = h('main', { class: 'screen-body briefing-screen' },
+      h('div', { class: 'dialog bf-intro', id: 'bf-intro' }, h('span', { class: 'dialog-text' }, B.intro)),
+      h('section', { class: 'genpo-card', id: 'bf-card' },
+        h('h2', null, B.listHeading),
+        h('p', { class: 'bf-count', id: 'bf-count', 'aria-live': 'polite' }),
+        list),
+      h('button', { class: 'btn next-btn', type: 'button', id: 'bf-next', onclick: function () { if (askedCount() >= 2) { state.step = 2; state.genpoIndex = 0; show('genpo'); } } }, B.next),
+      h('p', { class: 'bf-need', id: 'bf-need', 'aria-live': 'polite' }),
+      h('p', { class: 'map-note' }, B.note));
+    return h('div', { class: 'game-screen' }, header, body);
+  }
+  function refreshBriefing(list, body) {
+    var B = T.briefing, n = askedCount(), need = 2 - n;
+    list = list || $('bf-list');
+    if (!list) return;
+    clear(list);
+    B.questions.forEach(function (q) {
+      var asked = !!state.briefing.asked[q.id], open = state.briefing.open === q.id;
+      var li = h('li', { class: 'bf-item' + (asked ? ' asked' : '') + (open ? ' open' : ''), 'data-q': q.id },
+        h('button', {
+          class: 'bf-q', type: 'button', 'aria-expanded': open ? 'true' : 'false', 'data-q-btn': q.id,
+          onclick: function () { state.briefing.open = open ? null : q.id; state.briefing.asked[q.id] = true; refreshBriefing(); },
+        },
+          h('span', { class: 'bf-check' + (asked ? ' on' : ''), 'aria-hidden': 'true' }, asked ? '✓' : ''),
+          h('span', { class: 'bf-qtext' }, q.q),
+          asked ? h('span', { class: 'bf-asked' }, B.asked) : null));
+      if (open) {
+        var host = hintHost();
+        li.appendChild(h('div', { class: 'bf-a', 'data-a': q.id },
+          h('b', { class: 'bf-a-label' }, B.answerLabel),
+          h('p', { class: 'bf-a-text' }, rich(q.a, host)),
+          host));
+      }
+      list.appendChild(li);
+    });
+    var cnt = $('bf-count'); if (cnt) cnt.textContent = B.counter + ' ' + n + '/' + B.questions.length;
+    var nb = $('bf-next'), nd = $('bf-need');
+    if (nb) { nb.disabled = need > 0; nb.setAttribute('aria-disabled', need > 0 ? 'true' : 'false'); }
+    if (nd) nd.textContent = need > 1 ? fmt(B.needMore, need) : need === 1 ? B.needOne : B.ready;
   }
 
   // 30 秒新しい発見がなければ、未発見の場所を点滅させる
@@ -668,15 +737,25 @@
   // ---------- 換地パズル(ステップ③・地権者モード) ----------
   var PZ = K.puzzle;
   var pz = { drag: null, timers: [], bannerTimer: null };
-  var TRAY_SCALE = 0.58, SLOT_W = 84, SLOT_X0 = 12;
-  var BOARD_R = PZ.x0 + PZ.cols * PZ.cell, BOARD_B = PZ.y0 + PZ.rows * PZ.cell;
-  var TRAY_TOP = BOARD_B + 14, SLOT_TOP = TRAY_TOP + 26, PZ_H = SLOT_TOP + SLOT_W + 62;
+  // 盤・トレイの大きさ。地権者モードは 4 ピース(トレイ 1 段)、研修モードの「自分で設計する」は 8 ピース(トレイ 2 段)
+  var TRAY_SCALE = 0.58, SLOT_W = 84, SLOT_X0 = 12, SLOT_PER_ROW = 4;
+  var G = {};
+  function pzGeo() {
+    G.BR = PZ.x0 + PZ.cols * PZ.cell; G.BB = PZ.y0 + PZ.rows * PZ.cell;
+    G.TRAY_TOP = G.BB + 14; G.SLOT_TOP = G.TRAY_TOP + 26;
+    G.ROW_H = SLOT_W + 50; G.NROWS = Math.ceil(PZ.pieces.length / SLOT_PER_ROW);
+    G.H = G.SLOT_TOP + (G.NROWS - 1) * G.ROW_H + SLOT_W + 62;
+  }
+  function slotXY(i) { return { x: SLOT_X0 + (i % SLOT_PER_ROW) * SLOT_W, y: G.SLOT_TOP + Math.floor(i / SLOT_PER_ROW) * G.ROW_H }; }
+  function usePZ(o) { PZ = o; pzGeo(); }
+  function PX() { return PZ.adv ? T.designPz : T.puzzle; } // いまのパズルの文言
+  pzGeo();
   var PZ_LIFT_PX = 44; // 指で隠れないよう、ドラッグ中のピースを指の上に出す量(画面上の px)
 
   function pzMsgText(tpl, o) {
     o = o || {};
     return tpl.replace('{n}', Object.keys(state.puzzle.placed).length).replace('{name}', o.name || '').replace('{u}', o.u === undefined ? '' : o.u.toFixed(1))
-      .replace('{why}', o.why || '').replace('{tags}', o.tags || '');
+      .replace('{why}', o.why || '').replace('{tags}', o.tags || '').replace('{close}', o.close || '');
   }
   function pzDims(p) { return state.puzzle.rot[p.id] ? [p.h, p.w] : [p.w, p.h]; }
   function pzK() { var svg = $('pz-svg'); return (svg && parseFloat(svg.style.getPropertyValue('--k'))) || 1.1; }
@@ -687,7 +766,7 @@
   }
 
   function renderPuzzle() {
-    var P = T.puzzle, last = P.intro.length - 1;
+    var P = PX(), last = P.intro.length - 1;
     var host = hintHost('puzzle-hint');
     var cfg = {
       lines: P.intro, get: function () { return state.puzzleIndex; }, set: function (i) { state.puzzleIndex = i; },
@@ -744,12 +823,12 @@
 
   // 盤・トレイ・元の土地の輪郭などを描く(ピースの位置は initPuzzleView で決める)
   function renderPuzzleSvg() {
-    var P = T.puzzle, c0 = PZ.x0, r0 = PZ.y0, C = PZ.cell;
-    var svg = s('svg', { class: 'map-svg pz-svg', id: 'pz-svg', viewBox: '0 0 360 ' + PZ_H, role: 'group', 'aria-label': P.mapLabel });
+    var P = PX(), c0 = PZ.x0, r0 = PZ.y0, C = PZ.cell;
+    var svg = s('svg', { class: 'map-svg pz-svg', id: 'pz-svg', viewBox: '0 0 360 ' + G.H, role: 'group', 'aria-label': P.mapLabel });
     svg.appendChild(s('defs', null,
       s('pattern', { id: 'pz-res-pat', width: 8, height: 8, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' },
         s('rect', { width: 8, height: 8, fill: '#e5d6f3' }), s('line', { x1: 0, y1: 0, x2: 0, y2: 8, stroke: '#7b3fa0', 'stroke-width': 2.5 }))));
-    svg.appendChild(s('rect', { x: 0, y: 0, width: 360, height: PZ_H, fill: '#faf8f0' }));
+    svg.appendChild(s('rect', { x: 0, y: 0, width: 360, height: G.H, fill: '#faf8f0' }));
     var board = s('g', { id: 'pz-board' });
     svg.appendChild(board);
     function cellRect(c, r, w, hh, attrs) {
@@ -761,6 +840,7 @@
     for (var r = 0; r < PZ.rows; r++) for (var c = 0; c < PZ.cols; c++) {
       if (PZ.ch(c, r) === '.') board.appendChild(cellRect(c, r, 1, 1, { class: 'pz-cell' }));
     }
+    if (PZ.adv) pzAdvBoard(board, cellRect); else {
     // 道
     board.appendChild(cellRect(0, 4, 12, 2, { class: 'pz-road wide' }));
     board.appendChild(cellRect(6, 0, 1, 4, { class: 'pz-road' }));
@@ -785,37 +865,40 @@
       board.appendChild(s('text', { class: 'pz-name', 'data-fixed': f.id, x: cx, y: cy - 9 }, f.owner));
       board.appendChild(s('text', { class: 'pz-area', 'data-fixed': f.id, x: cx, y: cy + 10 }, f.area + '㎡'));
     });
+    }
     board.appendChild(s('rect', { class: 'pz-frame', x: c0, y: r0, width: PZ.cols * C, height: PZ.rows * C }));
 
     // トレイ(置く土地の置き場)
-    svg.appendChild(s('text', { class: 'pz-tray-caption', x: SLOT_X0, y: TRAY_TOP + 14 }, P.trayCaption));
+    svg.appendChild(s('text', { class: 'pz-tray-caption', x: SLOT_X0, y: G.TRAY_TOP + 14 }, P.trayCaption));
     PZ.pieces.forEach(function (p, i) {
-      var x = SLOT_X0 + i * SLOT_W;
+      var sp = slotXY(i), x = sp.x;
       svg.appendChild(s('g', { class: 'pz-slot' + (p.you ? ' you' : ''), id: 'pz-slot-' + p.id },
-        s('rect', { class: 'pz-slot-box', x: x + 2, y: SLOT_TOP, width: SLOT_W - 4, height: SLOT_W, rx: 8 }),
-        s('text', { class: 'pz-slot-name', x: x + SLOT_W / 2, y: SLOT_TOP + SLOT_W + 18 }, (p.you ? P.youMark : '') + p.owner),
-        s('text', { class: 'pz-slot-area', x: x + SLOT_W / 2, y: SLOT_TOP + SLOT_W + 40 }, p.area + '㎡')));
+        s('rect', { class: 'pz-slot-box', x: x + 2, y: sp.y, width: SLOT_W - 4, height: SLOT_W, rx: 8 }),
+        s('text', { class: 'pz-slot-name', x: x + SLOT_W / 2, y: sp.y + SLOT_W + 18 }, (p.you ? P.youMark : '') + p.owner),
+        s('text', { class: 'pz-slot-area', x: x + SLOT_W / 2, y: sp.y + SLOT_W + 40 }, p.area + '㎡')));
     });
 
+    if (PZ.adv) svg.appendChild(s('g', { id: 'pz-links' })); // 元の土地の中心 → 置いた場所の線
     svg.appendChild(s('g', { id: 'pz-home-labels' })); // 元の土地の名札(ピースの下に置く)
     // 置くピース(生成だけ。位置は initPuzzleView)
     var layer = s('g', { id: 'pz-pieces' });
     PZ.pieces.forEach(function (p) {
       function key(e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pzSelect(p.id); pzRotate(p.id); } }
       layer.appendChild(s('g', {
-        class: 'pz-piece' + (p.you ? ' you' : ''), 'data-pid': p.id, tabindex: 0, role: 'button',
+        class: 'pz-piece' + (p.you ? ' you' : '') + (PZ.adv ? ' c' + p.n : ''), 'data-pid': p.id, tabindex: 0, role: 'button',
         'aria-label': p.owner + 'さんのピース(' + p.area + '㎡)。ドラッグして置く。Enterで回転', onkeydown: key,
       },
         s('rect', { class: 'pz-hit' }),
         s('rect', { class: 'pz-shape', rx: 3 }),
         s('text', { class: 'pz-name' }, (p.you ? P.youMark : '') + p.owner),
-        s('text', { class: 'pz-area' }, p.area + '㎡')));
+        s('text', { class: 'pz-area' }, p.area + '㎡'),
+        PZ.adv ? s('g', { class: 'pz-badge', 'data-badge': p.id }, s('circle', { class: 'pz-badge-bg' }), s('text', { class: 'pz-badge-t' })) : null));
     });
     svg.appendChild(layer);
     // 元の土地の位置(薄い輪郭)。ピースの上に重ねるが、タッチは通す
     var homes = s('g', { id: 'pz-homes' });
     PZ.pieces.forEach(function (p) {
-      homes.appendChild(s('polygon', { class: 'pz-home' + (p.you ? ' you' : ''), 'data-home': p.id, points: p.outline.map(function (q) { return q.join(','); }).join(' ') }));
+      homes.appendChild(s('polygon', { class: 'pz-home' + (p.you ? ' you' : '') + (PZ.adv ? ' c' + p.n : ''), 'data-home': p.id, points: p.outline.map(function (q) { return q.join(','); }).join(' ') }));
     });
     svg.appendChild(homes);
     svg.appendChild(s('g', { id: 'pz-ghost' }));
@@ -843,7 +926,7 @@
       var hw = 36 * k, hh = 11 * k, x = p.labelPt[0], y = p.labelPt[1];
       var hidden = covers.some(function (b) { return x + hw > b[0] && x - hw < b[0] + b[2] && y + hh > b[1] && y - hh < b[1] + b[3]; });
       if (hidden) return;
-      homes.appendChild(s('text', { class: 'pz-home-label' + (p.you ? ' you' : ''), x: p.labelPt[0], y: p.labelPt[1] }, T.puzzle.homeLabel.replace('{name}', p.owner)));
+      homes.appendChild(s('text', { class: 'pz-home-label' + (p.you ? ' you' : '') + (PZ.adv ? ' c' + p.n : ''), x: p.labelPt[0], y: p.labelPt[1] }, PX().homeLabel.replace('{name}', p.owner)));
     });
   }
 
@@ -855,7 +938,7 @@
     pzRefresh();
     if (!$('pz-msg').textContent) {
       var n = Object.keys(state.puzzle.placed).length;
-      pzSetMsg(pzMsgText(n === PZ.pieces.length ? T.puzzle.msgAllPlaced : T.puzzle.msgStart)); // 4/4 のときは「ピースを置いてください」と言わない
+      pzSetMsg(pzMsgText(n === PZ.pieces.length ? PX().msgAllPlaced : PX().msgStart)); // 4/4 のときは「ピースを置いてください」と言わない
     }
   }
   function startPuzzle() {
@@ -891,8 +974,8 @@
     if (o) { x = o.x; y = o.y; }
     else if (placed) { x = PZ.x0 + placed.c * C; y = PZ.y0 + placed.r * C; }
     else {
-      var i = PZ.pieces.indexOf(p);
-      x = SLOT_X0 + i * SLOT_W + SLOT_W / 2 - W / 2; y = SLOT_TOP + SLOT_W / 2 - H / 2;
+      var sp = slotXY(PZ.pieces.indexOf(p));
+      x = sp.x + SLOT_W / 2 - W / 2; y = sp.y + SLOT_W / 2 - H / 2;
     }
     var shape = el.querySelector('.pz-shape'), hit = el.querySelector('.pz-hit');
     shape.setAttribute('width', W); shape.setAttribute('height', H);
@@ -907,6 +990,19 @@
     el.classList.toggle('placed', !!placed);
     var slot = $('pz-slot-' + p.id);
     if (slot) slot.classList.toggle('done', !!placed);
+    if (PZ.adv) { // 置いたピースに、元の位置からの近さの印(◎ 近い / △ やや遠い / ✕ 遠い)をつける
+      var lvl = placed && !o ? PZ.closeness(p, placed.c, placed.r, placed.w, placed.h).level : -1, bd = el.querySelector('.pz-badge');
+      [0, 1, 2].forEach(function (n) { el.classList.toggle('cl' + n, n === lvl); });
+      if (bd) {
+        bd.style.display = lvl < 0 ? 'none' : '';
+        if (lvl >= 0) {
+          bd.setAttribute('class', 'pz-badge lv' + lvl);
+          var bc = bd.querySelector('circle'), bt = bd.querySelector('text'), bx = W - 11 * k, by = 11 * k;
+          bc.setAttribute('cx', bx); bc.setAttribute('cy', by); bc.setAttribute('r', 10 * k);
+          bt.setAttribute('x', bx); bt.setAttribute('y', by); bt.textContent = T.design.review.marks[lvl];
+        }
+      }
+    }
   }
 
   function pzSetMsg(text, bad) {
@@ -927,7 +1023,7 @@
     pz.bannerTimer = setTimeout(function () { var b = $('pz-banner'); if (b) clear(b); pz.bannerTimer = null; }, 2600);
   }
   function pzReason(reason) {
-    var P = T.puzzle;
+    var P = PX();
     return reason === 'noroad' ? { msg: P.msgNoRoad, banner: P.bannerNoRoad } : reason === 'out' ? { msg: P.msgOut, banner: P.bannerOut } : { msg: P.msgOverlap, banner: P.bannerOverlap };
   }
 
@@ -976,8 +1072,8 @@
     d.target = null;
     var gh = $('pz-ghost');
     clear(gh);
-    if (y + H / 2 > BOARD_B + 4) { d.target = { tray: true }; return; }
-    if (x + W <= PZ.x0 || x >= BOARD_R || y + H <= PZ.y0 || y >= BOARD_B) return;
+    if (y + H / 2 > G.BB + 4) { d.target = { tray: true }; return; }
+    if (x + W <= PZ.x0 || x >= G.BR || y + H <= PZ.y0 || y >= G.BB) return;
     var c = Math.round((x - PZ.x0) / C), r = Math.round((y - PZ.y0) / C);
     var res = PZ.check(pzOthers(d.pid), d.pid, c, r, dm[0], dm[1]);
     d.target = { c: c, r: r, w: dm[0], h: dm[1], res: res };
@@ -1016,7 +1112,7 @@
     later(pz.timers, function () { if (el) el.classList.remove('pz-anim'); }, 320);
   }
   function pzFinishDrag(d) {
-    var P = T.puzzle, p = PZ.pieceById[d.pid], st = state.puzzle, t = d.target;
+    var P = PX(), p = PZ.pieceById[d.pid], st = state.puzzle, t = d.target;
     if (t && t.tray) { // トレイにもどす
       delete st.placed[p.id];
       st.hint = null; clear($('pz-hintlayer'));
@@ -1029,7 +1125,7 @@
     pzReturn(p);
   }
   function pzPlace(p, c, r, w, h) {
-    var st = state.puzzle, P = T.puzzle;
+    var st = state.puzzle, P = PX();
     st.placed[p.id] = { c: c, r: r, w: w, h: h };
     st.selected = null;
     st.hint = null; clear($('pz-hintlayer'));
@@ -1037,17 +1133,19 @@
     pzRefresh();
     var n = Object.keys(st.placed).length;
     var f = PZ.features(c, r, w, h);
-    pzSetMsg(pzMsgText(P.msgPlaced, { name: p.owner }));
+    var cw = PZ.adv ? PZ.closeness(p, c, r, w, h).level : -1;
+    pzSetMsg(pzMsgText(P.msgPlaced, { name: p.owner, close: cw < 0 ? '' : closeName(cw) }));
     if (st.stuck) { /* 詰みの案内を pzRefresh が出している */ }
     else if (n === PZ.pieces.length) pzBanner([P.resultHeading], 'ok');
     else if (p.you) pzBanner([P.bannerPlaced, P.bannerUnit.replace('{u}', f.unitPrice.toFixed(1))], 'ok');
+    else if (PZ.adv) pzBanner([P.bannerClose.replace('{name}', p.owner).replace('{close}', closeWord(cw))], cw === 2 ? 'ng' : 'ok');
     else pzBanner([p.owner + 'さん: ' + P.bannerPlaced], 'ok');
   }
   function pzTapPlace(pt) { // ピースを選んでから、置きたい場所をタップして置く
     var st = state.puzzle, p = PZ.pieceById[st.selected];
     if (!p) return;
     var dm = pzDims(p), C = PZ.cell;
-    if (pt.x < PZ.x0 || pt.x > BOARD_R || pt.y < PZ.y0 || pt.y > BOARD_B) return;
+    if (pt.x < PZ.x0 || pt.x > G.BR || pt.y < PZ.y0 || pt.y > G.BB) return;
     var c = Math.round((pt.x - dm[0] * C / 2 - PZ.x0) / C), r = Math.round((pt.y - dm[1] * C / 2 - PZ.y0) / C);
     var res = PZ.check(pzOthers(p.id), p.id, c, r, dm[0], dm[1]);
     if (res.ok) pzPlace(p, c, r, dm[0], dm[1]);
@@ -1059,7 +1157,7 @@
     PZ.pieces.forEach(function (q) { var el = document.querySelector('.pz-piece[data-pid="' + q.id + '"]'); if (el) el.classList.toggle('selected', q.id === pid); });
   }
   function pzRotate(pid) {
-    var st = state.puzzle, p = PZ.pieceById[pid], P = T.puzzle;
+    var st = state.puzzle, p = PZ.pieceById[pid], P = PX();
     var old = pzDims(p), placed = st.placed[pid];
     st.rot[pid] = st.rot[pid] ? 0 : 1;
     var nd = pzDims(p);
@@ -1086,11 +1184,11 @@
   }
   function pzRotateButton() {
     var st = state.puzzle;
-    if (!st.selected) { pzSetMsg(T.puzzle.msgRotateNone, true); return; }
+    if (!st.selected) { pzSetMsg(PX().msgRotateNone, true); return; }
     pzRotate(st.selected);
   }
   function pzHintButton() {
-    var st = state.puzzle, P = T.puzzle;
+    var st = state.puzzle, P = PX();
     var pid = st.selected && !st.placed[st.selected] ? st.selected : null;
     if (!pid) PZ.pieces.some(function (p) { if (!st.placed[p.id]) { pid = p.id; return true; } return false; });
     if (!pid) { pzSetMsg(P.hintDone); return; }
@@ -1104,8 +1202,8 @@
     pzDrawHint();
     drawHomeLabels();
     var tags = hn.tags.map(function (t) { return P.tags[t]; }).join(P.tagJoin);
-    var why = P.hintWhy.replace('{tags}', tags).replace('{u}', hn.unitPrice.toFixed(1));
-    pzSetMsg(pzMsgText(P.hintMsg, { name: p.owner, why: why }));
+    var why = PZ.adv ? '' : P.hintWhy.replace('{tags}', tags).replace('{u}', hn.unitPrice.toFixed(1));
+    pzSetMsg(pzMsgText(P.hintMsg, { name: p.owner, why: why, close: PZ.adv ? closeName(hn.level) : '' }));
   }
   function pzDrawHint() {
     var g = $('pz-hintlayer'), st = state.puzzle;
@@ -1114,10 +1212,10 @@
     if (!st.hint) return;
     var hn = st.hint, C = PZ.cell, k = pzK();
     g.appendChild(s('rect', { class: 'pz-hint', x: PZ.x0 + hn.c * C, y: PZ.y0 + hn.r * C, width: hn.w * C, height: hn.h * C, rx: 3 }));
-    g.appendChild(s('text', { class: 'pz-hint-text', x: PZ.x0 + (hn.c + hn.w / 2) * C, y: PZ.y0 + (hn.r + hn.h / 2) * C + 5 * k }, T.puzzle.hintBadge));
+    g.appendChild(s('text', { class: 'pz-hint-text', x: PZ.x0 + (hn.c + hn.w / 2) * C, y: PZ.y0 + (hn.r + hn.h / 2) * C + 5 * k }, PX().hintBadge));
   }
   function pzReset() {
-    var P = T.puzzle;
+    var P = PX();
     state.puzzle = newPuzzle();
     clear($('pz-hintlayer')); clear($('pz-banner')); clear($('pz-ghost'));
     PZ.pieces.forEach(function (p) { pzLayout(p); });
@@ -1127,9 +1225,10 @@
 
   // 置けた数・自分の価値・結果の表示を、いまの状態に合わせて作り直す
   function pzRefresh() {
-    var st = state.puzzle, P = T.puzzle;
-    var you = PZ.pieceById[PZ.playerId];
+    var st = state.puzzle, P = PX();
     var v = $('pz-value');
+    if (!PZ.adv) {
+    var you = PZ.pieceById[PZ.playerId];
     clear(v);
     v.appendChild(h('h3', null, P.valueHeading));
     var yp = st.placed[you.id];
@@ -1139,6 +1238,8 @@
       v.appendChild(h('p', { class: 'pz-value-tags', id: 'pz-value-tags' }, f.tags.map(function (t) { return P.tags[t]; }).join(P.tagJoin)));
     } else v.appendChild(h('p', { id: 'pz-value-none' }, P.valueNone));
     v.appendChild(h('p', { class: 'pz-value-note' }, P.valueNote));
+    }
+    if (PZ.adv) pzAdvSync();
     // 詰み(残りのピースを全部は置けない)の自動検知
     var wasStuck = st.stuck;
     st.stuck = PZ.stuck(st.placed);
@@ -1152,10 +1253,11 @@
     var ul = h('ul', { class: 'pz-status', id: 'pz-status' });
     PZ.pieces.forEach(function (p) {
       var q = st.placed[p.id], f2 = q ? PZ.features(q.c, q.r, q.w, q.h) : null;
-      ul.appendChild(h('li', { 'data-pid': p.id, class: q ? 'done' : '' },
+      var cl2 = q && PZ.adv ? PZ.closeness(p, q.c, q.r, q.w, q.h).level : -1;
+      ul.appendChild(h('li', { 'data-pid': p.id, class: (q ? 'done' : '') + (cl2 >= 0 ? ' lv' + cl2 : ''), 'data-close': cl2 >= 0 ? cl2 : null },
         h('span', { class: 'pz-st-mark', 'aria-hidden': 'true' }, q ? '✓' : '○'),
         h('span', { class: 'pz-st-name' }, p.owner + (p.you ? '(' + P.statusYou + ')' : '') + ' ' + p.area + '㎡'),
-        h('span', { class: 'pz-st-state' }, q ? P.statusPlaced + ' ' + f2.unitPrice.toFixed(1) + '万円/㎡' : P.statusNot)));
+        h('span', { class: 'pz-st-state' }, q ? (PZ.adv ? closeWord(cl2) : P.statusPlaced + ' ' + f2.unitPrice.toFixed(1) + '万円/㎡') : P.statusNot)));
     });
     box.appendChild(h('h3', null, P.statusHeading));
     box.appendChild(ul);
@@ -1165,7 +1267,8 @@
     clear(res);
     var done = Object.keys(st.placed).length === PZ.pieces.length;
     res.setAttribute('data-done', done ? '1' : '0');
-    if (done) {
+    if (done && PZ.adv) pzAdvResult(res, wasDone);
+    else if (done) {
       var rule = K.glossary.byTerm[P.resultRuleLabel];
       res.appendChild(h('section', { class: 'result-card pz-result', id: 'pz-result-card' },
         h('h2', null, '🎉 ' + P.resultHeading),
@@ -1180,7 +1283,7 @@
 
   // 結果画面: 自分の土地の、整理前と今(面積と 1㎡あたりの価値)の比較。土地全体の比較は後のステップ
   function pzCompare() {
-    var P = T.puzzle, me = PZ.pieceById[PZ.playerId], q = state.puzzle.placed[me.id];
+    var P = PX(), me = PZ.pieceById[PZ.playerId], q = state.puzzle.placed[me.id];
     var before = D.parcels.filter(function (p) { return p.id === me.id; })[0];
     var u = PZ.features(q.c, q.r, q.w, q.h).unitPrice;
     function row(label, area, unit, cls) {
@@ -1195,8 +1298,76 @@
 
   // パズルの結果から「次へ」: 初めては 4 場面(仮換地〜換地処分)へ、置き直したあとは清算金へ直接進む
   function pzGoNext() {
+    if (PZ.adv) { kanchiNext(); return; }
     if (state.scenesDone) { state.step = 5; show('seisan'); }
     else { state.scene = 0; state.step = 4; show('kouji'); }
+  }
+
+  // ---------- 換地設計「自分で設計する」の盤・近さ(ステップ④・研修モード) ----------
+  function closeName(lv) { return T.design.review.close[lv]; }
+  function closeWord(lv) { return T.design.review.marks[lv] + T.design.review.close[lv]; }
+  // 盤: 道(横 3 本・縦 1 本)と公園。道の幅が 6m 以上のところは「広い道路」の色
+  function pzAdvBoard(board, cellRect) {
+    var c0 = PZ.x0, r0 = PZ.y0, C = PZ.cell, DP = T.designPz, i;
+    var edges = [-1].concat(PZ.hRows).concat([PZ.rows]);
+    for (i = 0; i < edges.length - 1; i++) { // 縦の道(横の道の間の区間)
+      board.appendChild(cellRect(PZ.vCol, edges[i] + 1, 1, edges[i + 1] - edges[i] - 1, { class: 'pz-road' + (PZ.widths.v >= 6 ? ' wide' : '') }));
+    }
+    PZ.hRows.forEach(function (row, k) {
+      board.appendChild(cellRect(0, row, PZ.cols, 1, { class: 'pz-road' + (PZ.widths.h[k] >= 6 ? ' wide' : '') }));
+      board.appendChild(cellRect(PZ.vCol, row, 1, 1, { class: 'pz-road' + (PZ.ch(PZ.vCol, row) === 'W' ? ' wide' : '') }));
+      var m = PZ.widths.h[k];
+      board.appendChild(s('text', { class: 'road-label', x: c0 + 3 * C, y: r0 + (row + 0.5) * C }, (m >= 6 ? DP.roadWideFmt : DP.roadFmt).replace('{n}', m)));
+    });
+    [2, 10].forEach(function (row) {
+      var cx = c0 + (PZ.vCol + 0.5) * C, cy = r0 + (row + 0.5) * C;
+      board.appendChild(s('text', { class: 'road-label', x: cx, y: cy, transform: 'rotate(-90 ' + cx + ' ' + cy + ')' }, DP.roadFmt.replace('{n}', PZ.widths.v)));
+    });
+    var pr = r0 + 13 * C, pw = PZ.parkCols * C;
+    board.appendChild(s('rect', { class: 'pz-park', x: c0, y: pr, width: pw, height: 4 * C }));
+    board.appendChild(s('text', { class: 'pz-zone-emoji', x: c0 + pw / 2, y: pr + 2 * C - 8 }, '🌳'));
+    board.appendChild(s('text', { class: 'pz-zone-label', x: c0 + pw / 2, y: pr + 2 * C + 12 }, DP.park));
+  }
+  // 置くたびに、元の土地の中心から置いた場所への線を引き、「結果を見る」の押せる・押せないを合わせる
+  function pzAdvSync() {
+    var g = $('pz-links'), st = state.puzzle, C = PZ.cell;
+    if (g) {
+      clear(g);
+      PZ.pieces.forEach(function (p) {
+        var q = st.placed[p.id];
+        if (!q) return;
+        var lv = PZ.closeness(p, q.c, q.r, q.w, q.h).level;
+        g.appendChild(s('line', { class: 'pz-link lv' + lv, stroke: KC_COLORS[p.n - 1].s, x1: PZ.x0 + p.home[0] * C, y1: PZ.y0 + p.home[1] * C, x2: PZ.x0 + (q.c + q.w / 2) * C, y2: PZ.y0 + (q.r + q.h / 2) * C }));
+      });
+    }
+    var left = PZ.pieces.length - Object.keys(st.placed).length, nb = $('kanchi-next'), nn = $('kanchi-next-note');
+    if (nb) nb.disabled = left > 0;
+    if (nn) nn.textContent = left > 0 ? fmt(T.design.nextWait, left) : T.kanchi.nextNote;
+  }
+  // 8 つ置けたときの結果: 地権者ごとの近さと納得度(おまかせ → いま)、賛成人数
+  function pzAdvResult(res, wasDone) {
+    var DR = T.design, pl = state.plan, lv = state.reserve.level, st = state.puzzle;
+    var cl = PZ.closenessAll(st.placed), c0 = PL.consent(pl.road, pl.park, lv), c1 = PL.consent(pl.road, pl.park, lv, cl);
+    var tb = h('tbody', null);
+    PZ.pieces.forEach(function (p, i) {
+      var a = c0.people[i], b = c1.people[i], l = cl[p.id];
+      tb.appendChild(h('tr', { 'data-pid': p.id, 'data-close': l, class: 'lv' + l },
+        h('th', { scope: 'row', class: 'pz-cl-name' }, p.owner),
+        h('td', { class: 'pz-cl-word' }, closeWord(l)),
+        h('td', { class: 'pz-cl-score' }, a.score + '→' + b.score),
+        h('td', { class: 'pz-cl-vote' + (b.agree ? '' : ' no') }, b.agree ? DR.agree : DR.oppose)));
+    });
+    var ul = h('table', { class: 'pz-cl-table', id: 'pz-cl-list' },
+      h('thead', null, h('tr', null, h('th', { scope: 'col' }, DR.colName), h('th', { scope: 'col' }, DR.colClose), h('th', { scope: 'col' }, DR.colScore), h('th', { scope: 'col' }, DR.colVote))), tb);
+    var sum = c1.agreeCount === c0.agreeCount ? DR.sumSame.replace('{n}', c1.agreeCount) : DR.sumFmt.replace('{a}', c0.agreeCount).replace('{n}', c1.agreeCount);
+    var rule = K.glossary.byTerm[T.designPz.resultRuleLabel];
+    res.appendChild(h('section', { class: 'result-card pz-result', id: 'pz-result-card' },
+      h('h2', null, '🎉 ' + DR.resultHeading),
+      h('p', null, DR.resultLead),
+      h('h3', null, DR.listHeading), ul,
+      h('p', { class: 'pz-cl-sum', id: 'pz-cl-sum' }, sum),
+      h('p', { class: 'pz-rule', id: 'pz-rule' }, h('b', null, T.designPz.resultRuleLabel), ':' + rule.desc)));
+    if (!wasDone) later(pz.timers, function () { var c = $('pz-result-card'); if (c && c.scrollIntoView) c.scrollIntoView({ block: 'nearest', behavior: 'auto' }); }, 50);
   }
 
   // ---------- 仮換地・移転・工事・換地処分(ステップ④⑤・地権者モード) ----------
@@ -1589,27 +1760,710 @@
     return h('div', { class: 'game-screen' }, header, body);
   }
 
-  // ---------- 準備中の画面(次のスプリントで置き換わる) ----------
-  function renderWip() {
-    var W = T.wip;
-    var toPuzzle = state.mode === 'owner' && state.step === 4; // ステップ④の準備中画面からは、換地パズルにもどる
-    var toSeisan = state.mode === 'owner' && state.step === 6; // ステップ⑥の準備中画面からは、清算金にもどる
+  // ---------- 事業計画: 道路・公園の案(ステップ②・研修モード) ----------
+  var PL = K.plan;
+  function yenNum(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  function fill(tpl, v) { return tpl.replace(/\{([a-z])\}/g, function (m, k) { return v[k]; }); }
+  function stars(n) { var o = ''; for (var i = 1; i <= 5; i++) o += i <= n ? '★' : '☆'; return o; }
+  function planNames() { var P = T.plan; return { r: P.roads[state.plan.road].name, p: P.parks[state.plan.park].name }; }
+
+  function renderPlan() {
+    var P = T.plan;
+    state.step = 2;
+    var host = hintHost('plan-hint');
     var header = h('header', { class: 'header' },
       h('div', { class: 'topbar' },
-        h('h1', { class: 'map-title' }, W.heading),
+        h('h1', { class: 'map-title' }, P.heading),
         h('button', { class: 'menu-btn', type: 'button', id: 'menu-btn', onclick: openMenu }, T.menu.button)),
       renderProgress());
-    var body = h('main', { class: 'screen-body' },
-      h('div', { class: 'result-card', id: 'wip-card' },
-        h('p', null, W.body),
-        h('button', {
-          class: 'btn', type: 'button', id: 'wip-back',
-          onclick: function () {
-            if (toSeisan) { state.step = 5; show('seisan'); }
-            else if (toPuzzle) { state.step = 3; show('puzzle'); }
-            else { state.step = 1; show('map'); }
-          },
-        }, toSeisan ? W.backSeisan : toPuzzle ? W.backPuzzle : W.back)));
+    var goals = h('ol', { class: 'plan-goals' });
+    P.goals.forEach(function (gtxt) { goals.appendChild(h('li', null, rich(gtxt, host, { auto: true }))); });
+    var role = h('section', { class: 'result-card plan-role', id: 'plan-role' },
+      h('h2', null, P.roleHeading),
+      h('p', { class: 'plan-role-text' }, rich(P.role, host, { auto: true })),
+      h('p', { class: 'plan-goal-label' }, P.goalLabel),
+      goals);
+    var body = h('main', { class: 'screen-body plan-screen' },
+      role, host,
+      h('p', { class: 'plan-intro', id: 'plan-intro' }, rich(P.intro, host, { auto: true })),
+      h('section', { class: 'genpo-card plan-select', id: 'plan-select' },
+        planGroup('road', P.roadHeading), planGroup('park', P.parkHeading),
+        h('p', { class: 'plan-current', id: 'plan-current', 'aria-live': 'polite' })),
+      h('section', { class: 'genpo-card', id: 'plan-metrics', 'aria-live': 'polite' }),
+      h('section', { class: 'genpo-card', id: 'plan-preview' }),
+      h('p', { class: 'plan-decide-note' }, P.decideNote),
+      h('button', { class: 'btn next-btn', type: 'button', id: 'plan-decide', onclick: planDecide }, P.decide),
+      h('p', { class: 'map-note' }, P.note));
+    return h('div', { class: 'game-screen' }, header, body);
+  }
+
+  // 案を選ぶボタンの組(ラジオボタンのように 1 つだけ選べる)
+  function planGroup(kind, heading) {
+    var P = T.plan, list = kind === 'road' ? PL.roads : PL.parks, names = kind === 'road' ? P.roads : P.parks;
+    var grp = h('div', { class: 'plan-group', role: 'radiogroup', 'aria-label': heading, id: 'plan-group-' + kind });
+    list.forEach(function (o) {
+      grp.appendChild(h('button', {
+        class: 'plan-opt', type: 'button', role: 'radio', 'data-kind': kind, 'data-id': o.id, id: 'plan-opt-' + kind + '-' + o.id,
+        onclick: function () { planChoose(kind, o.id); },
+      },
+        h('span', { class: 'plan-opt-name' }, h('span', { class: 'plan-opt-mark', 'aria-hidden': 'true' }), names[o.id].name),
+        h('span', { class: 'plan-opt-sub' }, names[o.id].sub),
+        h('span', { class: 'plan-opt-sub' }, fill(P.areaFmt, { a: o.area }))));
+    });
+    return h('div', { class: 'plan-block' }, h('h2', null, heading), grp);
+  }
+
+  function planChoose(kind, id) {
+    if (state.plan[kind] === id) return;
+    state.plan[kind] = id;
+    refreshPlan();
+  }
+
+  // 選んだ案に合わせて、ボタンの選択・数値・プレビューを作り直す(画面全体は作り直さない)
+  function refreshPlan() {
+    var P = T.plan, pl = state.plan, sm = PL.summary(pl.road, pl.park);
+    ['road', 'park'].forEach(function (kind) {
+      var btns = document.querySelectorAll('.plan-opt[data-kind="' + kind + '"]');
+      for (var i = 0; i < btns.length; i++) {
+        var on = btns[i].getAttribute('data-id') === pl[kind];
+        btns[i].setAttribute('aria-checked', on ? 'true' : 'false');
+        btns[i].classList.toggle('on', on);
+      }
+    });
+    var cur = $('plan-current');
+    if (cur) cur.textContent = fill(P.current, planNames());
+    var mbox = $('plan-metrics');
+    if (mbox) {
+      clear(mbox);
+      var host = hintHost('plan-metric-hint');
+      var metric = function (id, label, value, help, detail) {
+        return h('div', { class: 'plan-metric', id: 'plan-m-' + id },
+          h('div', { class: 'plan-metric-label' }, rich(label, host)),
+          h('div', { class: 'plan-metric-value', id: 'plan-v-' + id }, value),
+          h('div', { class: 'plan-metric-detail' }, detail),
+          h('div', { class: 'plan-metric-help' }, help));
+      };
+      mbox.appendChild(h('h2', null, P.metricsHeading));
+      mbox.appendChild(metric('public', P.publicLabel, (sm.publicT / 10).toFixed(1) + '%',
+        fill(P.publicHelp, { b: yenNum(sm.baseArea) }), fill(P.publicDetail, { r: sm.roadArea, p: sm.parkArea, t: sm.publicArea })));
+      mbox.appendChild(metric('cost', P.costLabel, yenNum(sm.construction) + P.yen,
+        P.costHelp, fill(P.costDetail, { r: yenNum(sm.roadCost), p: yenNum(sm.parkCost) })));
+      mbox.appendChild(metric('live', P.liveLabel,
+        h('span', null, h('span', { class: 'plan-stars', 'aria-hidden': 'true' }, stars(sm.livability)), ' ', fill(P.liveScale, { n: sm.livability })),
+        P.liveHelp, fill(P.liveDetail, { r: sm.roadPts, p: sm.parkPts, n: sm.livability })));
+      mbox.appendChild(host);
+    }
+    var pv = $('plan-preview');
+    if (pv) {
+      clear(pv);
+      var lay = PL.layout(pl.road, pl.park), vr = PL.verify(lay), sm0 = D.summary(), C = P.checks;
+      var chip = function (key, b, a) { return h('li', { 'data-check': key }, C[key].label, h('b', null, fill(C[key].fmt, { b: b, a: a }))); };
+      var sw = function (cls) { return h('span', { class: 'sw ' + cls }); };
+      pv.appendChild(h('h2', null, P.previewHeading));
+      pv.appendChild(h('div', { class: 'map-wrap' }, renderPlanSvg(lay)));
+      pv.appendChild(h('ul', { class: 'legend' },
+        h('li', null, sw('planlot'), P.legendLot),
+        h('li', null, sw('planroad'), P.legendRoad),
+        h('li', null, sw('planpark'), P.legendPark)));
+      pv.appendChild(h('p', { class: 'map-model-note' }, P.previewNote));
+      pv.appendChild(h('h2', { class: 'plan-check-h' }, P.checkHeading));
+      pv.appendChild(h('ul', { class: 'chips plan-checks', id: 'plan-checks' },
+        chip('deadEnd', sm0.deadEnds, vr.deadEnds),
+        chip('noRoad', sm0.noRoad, vr.noRoad),
+        chip('park', sm0.parks, vr.parks),
+        chip('minRoad', Math.min.apply(null, D.roads.map(function (x) { return x.width; })), vr.minRoad)));
+      pv.appendChild(h('p', { class: 'map-model-note' }, P.checkNote));
+    }
+    updateMapScale();
+  }
+
+  function renderPlanSvg(lay) {
+    var P = T.plan, vb = lay.viewBox;
+    var svg = s('svg', { class: 'map-svg plan-map', id: 'plan-map', viewBox: vb.join(' '), role: 'img', 'aria-label': P.mapLabel });
+    svg.appendChild(s('rect', { x: 0, y: 0, width: vb[2], height: vb[3], fill: '#faf8f0' }));
+    lay.lots.forEach(function (l) { svg.appendChild(s('rect', { class: 'plan-lot', x: l.x, y: l.y, width: l.w, height: l.h })); });
+    if (lay.park) {
+      var pk = lay.park;
+      svg.appendChild(s('rect', { class: 'plan-park', x: pk.x, y: pk.y, width: pk.w, height: pk.h }));
+      var pcx = pk.x + pk.w / 2, pcy = pk.y + pk.h / 2;
+      if (pk.w < 50) { // せまい公園は、文字を縦に 2 段にして枠からはみ出さないようにする
+        svg.appendChild(s('text', { class: 'plan-park-label', x: pcx, y: pcy },
+          s('tspan', { x: pcx, dy: '-0.55em' }, P.park.charAt(0)), s('tspan', { x: pcx, dy: '1.15em' }, P.park.charAt(1))));
+      } else svg.appendChild(s('text', { class: 'plan-park-label', x: pcx, y: pcy }, P.park));
+    }
+    lay.roads.forEach(function (r) {
+      svg.appendChild(s('rect', { class: 'plan-road' + (r.m >= 6 ? ' wide' : ''), x: r.x, y: r.y, width: r.w, height: r.h, 'data-road': r.id }));
+    });
+    // 道幅の表示(横の道は右側に、縦の道は 2 つ目の区間に 1 つ)
+    lay.roads.forEach(function (r) {
+      var label = fill(P.roadFmt, { n: r.m });
+      if (r.dir === 'h') svg.appendChild(s('text', { class: 'road-label', x: 290, y: r.y + r.h / 2 }, label));
+      else if (r.id === 'V1') {
+        var cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+        svg.appendChild(s('text', { class: 'road-label', x: cx, y: cy, transform: 'rotate(-90 ' + cx + ' ' + cy + ')' }, label));
+      }
+    });
+    return svg;
+  }
+
+  function planDecide() { // 決定: 選んだ案(state.plan)を持ったまま、次のステップへ
+    state.step = 3;
+    show('reserve');
+  }
+
+  // ---------- 減歩・保留地の調整と事業収支(ステップ③・研修モード) ----------
+  function pct(t) { return (t / 10).toFixed(1) + '%'; } // 「10 分の 1 %」の整数を % 表記に
+  function money(n) { return (n < 0 ? '−' : '') + yenNum(Math.abs(n)) + T.reserve.yen; }
+  function signedMoney(n) { return (n > 0 ? '+' : '') + money(n); }
+
+  function renderReserve() {
+    var R = T.reserve;
+    state.step = 3;
+    var host = hintHost('reserve-hint'); // 結果の項目名(公共減歩率など)の用語ヒント。結果の枠の先頭に出す
+    var introHost = hintHost('reserve-intro-hint'); // 導入文の用語ヒント。導入文の直下に出す
+    var header = h('header', { class: 'header' },
+      h('div', { class: 'topbar' },
+        h('h1', { class: 'map-title' }, R.heading),
+        h('button', { class: 'menu-btn', type: 'button', id: 'menu-btn', onclick: openMenu }, T.menu.button)),
+      renderProgress());
+    // 保留地の量を選ぶボタン(6 段階)
+    var grp = h('div', { class: 'plan-group res-levels', role: 'radiogroup', 'aria-label': R.selectHeading, id: 'res-levels' });
+    PL.reserveT.forEach(function (t, lv) {
+      var area = Math.round(PL.area * t / 1000);
+      grp.appendChild(h('button', {
+        class: 'plan-opt res-opt', type: 'button', role: 'radio', 'data-level': lv, id: 'res-opt-' + lv,
+        onclick: function () { reserveChoose(lv); },
+      },
+        h('span', { class: 'plan-opt-name' }, h('span', { class: 'plan-opt-mark', 'aria-hidden': 'true' }), fill(R.levelFmt, { n: t / 10 })),
+        h('span', { class: 'plan-opt-sub' }, fill(R.areaFmt, { a: area }))));
+    });
+    var planLine = h('p', { class: 'plan-current res-plan-line', id: 'res-plan-line' }, fill(R.planLine, planNames()));
+    var planCard = h('section', { class: 'genpo-card res-plan', id: 'res-plan' },
+      h('button', { class: 'btn secondary res-back', type: 'button', id: 'res-back', onclick: reserveBack }, R.backPlan),
+      h('p', { class: 'res-small' }, R.backPlanNote));
+    var selCard = h('section', { class: 'genpo-card', id: 'res-select' },
+      h('h2', null, R.selectHeading), h('p', { class: 'lead' }, R.selectLead), grp);
+
+    // 結果の 6 項目。画面を作るときに 1 度だけ作り、あとは数値だけ書き換える
+    function row(id, label, help, extra) {
+      return h('div', { class: 'res-row', id: 'res-row-' + id },
+        h('div', { class: 'res-line' },
+          h('span', { class: 'res-label' }, label),
+          h('b', { class: 'res-value', id: 'res-v-' + id })),
+        h('div', { class: 'res-help', id: 'res-help-' + id }, help || ''), extra || null);
+    }
+    function item(key, tpl) {
+      return h('li', { class: 'res-item', 'data-item': key },
+        h('div', { class: 'res-item-line' }, h('span', { class: 'res-item-name' }, rich(tpl.name, host)), h('b', { id: 'res-i-' + key })),
+        h('div', { class: 'res-item-calc', id: 'res-c-' + key }),
+        h('div', { class: 'res-item-desc' }, tpl.desc));
+    }
+    function detail(kind, items) { // 収入・支出の内訳(タップで開閉)
+      var open = state.reserve.open[kind];
+      var btn = h('button', {
+        class: 'btn secondary res-toggle', type: 'button', id: 'res-toggle-' + kind, 'aria-expanded': open ? 'true' : 'false', 'aria-controls': 'res-detail-' + kind,
+        onclick: function () { reserveToggle(kind); },
+      }, open ? R.detailClose : R.detailOpen);
+      var ul = h('ul', { class: 'res-items', id: 'res-detail-' + kind });
+      if (!open) ul.hidden = true;
+      items.forEach(function (it) { ul.appendChild(item(it[0], it[1])); });
+      return h('div', null, btn, ul);
+    }
+    var inc = R.incomeItems, exp = R.expenseItems;
+    var results = h('section', { class: 'genpo-card', id: 'res-results', 'aria-live': 'polite' },
+      h('h2', null, R.resultHeading),
+      host,
+      row('public', rich(R.labelPublic, host), R.helpPublic),
+      row('reserve', rich(R.labelReserve, host)),
+      row('total', rich(R.labelTotal, host)),
+      row('income', R.labelIncome, null, detail('income', [['sale', inc.sale], ['subsidy', inc.subsidy]])),
+      row('expense', R.labelExpense, null, detail('expense', [['construction', exp.construction], ['reloc', exp.reloc], ['other', exp.other]])),
+      h('div', { class: 'res-row res-balance', id: 'res-row-balance' },
+        h('div', { class: 'res-line' },
+          h('span', { class: 'res-label' }, R.labelBalance),
+          h('b', { class: 'res-value', id: 'res-v-balance' }),
+          h('span', { class: 'res-badge', id: 'res-badge' })),
+        h('div', { class: 'res-help' }, R.helpBalance),
+        h('p', { class: 'res-verdict', id: 'res-verdict' })));
+    // 結果の要約(収支と賛成人数)。画面の下端に固定して、保留地ボタンを押しながらいつでも見えるようにする
+    var bar = h('section', { class: 'res-bar', id: 'res-bar', 'aria-live': 'polite', 'aria-label': T.consent.heading },
+      h('div', { class: 'res-bar-line', id: 'bar-line-balance' },
+        h('span', { class: 'res-bar-label' }, R.labelBalance),
+        h('b', { class: 'res-bar-value', id: 'bar-balance' }),
+        h('span', { class: 'res-badge', id: 'bar-badge' })),
+      h('div', { class: 'res-bar-line', id: 'bar-line-agree' },
+        h('b', { class: 'res-bar-value', id: 'bar-agree' }),
+        h('span', { class: 'res-badge', id: 'bar-agree-badge' }),
+        h('span', { class: 'res-bar-sub' }, T.consent.barAgreeSub)));
+    var body = h('main', { class: 'screen-body plan-screen res-screen' },
+      selCard, // 操作(保留地のボタン)を画面の最初に置き、導入文とその用語ヒントはその下に置く
+      h('p', { class: 'plan-intro', id: 'res-intro' }, rich(R.intro, introHost, { auto: true })),
+      introHost,
+      planLine, renderConsent(), results, planCard,
+      h('button', { class: 'btn next-btn', type: 'button', id: 'res-next', onclick: reserveNext }, R.next),
+      h('p', { class: 'plan-decide-note' }, R.nextNote),
+      h('p', { class: 'map-note' }, R.note),
+      bar);
+    return h('div', { class: 'game-screen' }, header, body);
+  }
+
+  // ---------- 地権者の納得度(ステップ③・研修モード) ----------
+  // 表情の顔(5 段階)。色だけに頼らず、目・口・まゆの形でも違いが分かるように描く
+  var FACE_FILL = { 1: '#f2a5a0', 2: '#f7c9a0', 3: '#fbe7a8', 4: '#dcefd2', 5: '#b9e3a6' };
+  var FACE_MOUTH = {
+    1: 'M11 31 Q20 21 29 31', 2: 'M12 29 Q20 23 28 29', 3: 'M13 27 L27 27', 4: 'M12 24 Q20 31 28 24', 5: 'M11 23 Q20 36 29 23 Z',
+  };
+  function faceSvg(level, size) {
+    var svg = s('svg', { class: 'face face-' + level, viewBox: '0 0 40 40', width: size, height: size, 'aria-hidden': 'true', focusable: 'false' });
+    svg.appendChild(s('circle', { cx: 20, cy: 20, r: 18, fill: FACE_FILL[level], stroke: '#555', 'stroke-width': 2 }));
+    svg.appendChild(s('circle', { cx: 14, cy: 16, r: 2, fill: '#333' }));
+    svg.appendChild(s('circle', { cx: 26, cy: 16, r: 2, fill: '#333' }));
+    if (level === 1) {
+      svg.appendChild(s('path', { d: 'M9 11 L17 14 M31 11 L23 14', stroke: '#333', 'stroke-width': 2, fill: 'none', 'stroke-linecap': 'round' }));
+    } else if (level === 2) {
+      svg.appendChild(s('path', { d: 'M10 12 L17 11 M30 12 L23 11', stroke: '#333', 'stroke-width': 1.5, fill: 'none', 'stroke-linecap': 'round' }));
+    }
+    svg.appendChild(s('path', { d: FACE_MOUTH[level], stroke: '#333', 'stroke-width': 2.2, fill: level === 5 ? '#fff' : 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+    return svg;
+  }
+  function consentVars(f) { // ひとことに差し込む値: 合算減歩率・公園の案・道路の案
+    var nm = planNames();
+    return { t: (f.totalT / 10).toFixed(1), p: T.plan.parks[state.plan.park].sub, r: nm.r }; // 公園は「小さな広場」のように、案の説明の名前で言う
+  }
+
+  function renderConsent() {
+    var C = T.consent, grid = h('div', { class: 'cons-grid', id: 'cons-grid' });
+    PL.people.forEach(function (pe) {
+      grid.appendChild(h('button', {
+        class: 'cons-cell', type: 'button', 'data-person': pe.id, id: 'cons-cell-' + pe.id, 'aria-expanded': 'false',
+        onclick: function () { consentSelect(pe.id); },
+      }, h('span', { class: 'cons-face' }), h('span', { class: 'cons-text' },
+        h('b', { class: 'cons-name' }, fill(C.nameFmt, { n: pe.owner })),
+        h('span', { class: 'cons-score' }))));
+    });
+    return h('section', { class: 'genpo-card cons-card', id: 'cons-card' },
+      h('h2', null, C.heading),
+      h('p', { class: 'lead cons-lead' }, C.lead),
+      h('p', { class: 'cons-agree', id: 'cons-agree', 'aria-live': 'polite' }),
+      grid,
+      h('p', { class: 'cons-condition', id: 'cons-condition' }, C.condition),
+      h('p', { class: 'cons-teach', id: 'cons-teach' }, C.teach),
+      h('p', { class: 'res-small cons-note' }, C.note));
+  }
+
+  function consentSelect(id) {
+    state.consent.selected = state.consent.selected === id ? null : id;
+    refreshConsent();
+    var d = $('cons-detail');
+    if (d && state.consent.selected) {
+      var r = d.getBoundingClientRect();
+      if (r.bottom > window.innerHeight - 110) window.scrollBy(0, r.bottom - window.innerHeight + 120); // 下の固定表示にかくれないように
+    }
+  }
+
+  // 8 人の表情・納得度・賛成人数、タップで開く詳しい表示、画面下の要約を書き換える
+  function refreshConsent() {
+    var C = T.consent, pl = state.plan, lv = state.reserve.level;
+    var f = PL.finance(pl.road, pl.park, lv), c = PL.consent(pl.road, pl.park, lv), vars = consentVars(f);
+    var byId = {};
+    c.people.forEach(function (pe) { byId[pe.id] = pe; });
+    var sel = state.consent.selected;
+    var cells = document.querySelectorAll('.cons-cell');
+    for (var i = 0; i < cells.length; i++) {
+      var id = cells[i].getAttribute('data-person'), pe = byId[id];
+      var face = cells[i].querySelector('.cons-face');
+      clear(face); face.appendChild(faceSvg(pe.level, 40));
+      var sc = cells[i].querySelector('.cons-score');
+      sc.textContent = pe.score + ' ' + (pe.agree ? '○' + C.agree : '×' + C.oppose);
+      cells[i].classList.toggle('agree', pe.agree);
+      cells[i].classList.toggle('oppose', !pe.agree);
+      cells[i].classList.toggle('sel', id === sel);
+      cells[i].setAttribute('aria-expanded', id === sel ? 'true' : 'false');
+      cells[i].setAttribute('data-score', pe.score); cells[i].setAttribute('data-level', pe.level);
+      cells[i].setAttribute('aria-label', fill(C.nameFmt, { n: pe.owner }) + ' ' + C.detailScore + pe.score + ' ' + C.faceLabels[pe.level] + ' ' + (pe.agree ? C.agree : C.oppose));
+    }
+    set1('cons-agree', fill(C.agreeFmt, { n: c.agreeCount }));
+    var ag = $('cons-agree'); if (ag) { ag.setAttribute('data-enough', c.enough ? '1' : '0'); ag.classList.toggle('short', !c.enough); }
+    // タップで開く詳しい表示: 選んだ人の行の下に置く
+    var old = $('cons-detail');
+    if (old) old.parentNode.removeChild(old);
+    if (sel) {
+      var P = T.consent.people[sel], pe2 = byId[sel], base = PL.people.filter(function (q) { return q.id === sel; })[0];
+      var d = h('div', { class: 'cons-detail', id: 'cons-detail', 'data-person': sel, role: 'region', 'aria-label': fill(C.nameFmt, { n: pe2.owner }) },
+        h('div', { class: 'cons-detail-head' },
+          faceSvg(pe2.level, 56),
+          h('div', { class: 'cons-detail-title' },
+            h('b', { class: 'cons-detail-name' }, fill(C.nameFmt, { n: pe2.owner })),
+            h('div', { class: 'cons-detail-score', id: 'cons-d-score' }, C.detailScore + ' ' + pe2.score + '(' + C.faceLabels[pe2.level] + '・' + (pe2.agree ? C.agree : C.oppose) + ')'))),
+        h('dl', { class: 'cons-dl' },
+          h('dt', null, C.detailFocus), h('dd', { id: 'cons-d-focus' }, C.focus[base.focus]),
+          h('dt', null, C.detailAbout), h('dd', { id: 'cons-d-about' }, P.about),
+          h('dt', null, C.detailSays), h('dd', { class: 'cons-says', id: 'cons-d-says' }, '「' + fill(P.says[pe2.level], vars) + '」')),
+        h('button', { class: 'btn secondary cons-close', type: 'button', id: 'cons-d-close', onclick: function () { consentSelect(sel); } }, C.close));
+      var rowEnd = document.querySelectorAll('.cons-cell')[Math.min(PL.people.length - 1, (Math.floor(PL.people.map(function (q) { return q.id; }).indexOf(sel) / 2) * 2) + 1)];
+      rowEnd.parentNode.insertBefore(d, rowEnd.nextSibling);
+    }
+    // 画面下の要約(収支・賛成人数)
+    var b = f.balance, kind = b < 0 ? 'deficit' : b > 0 ? 'surplus' : 'even';
+    set1('bar-balance', signedMoney(b));
+    set1('bar-badge', T.reserve[kind]);
+    var bl = $('bar-line-balance'); if (bl) { bl.setAttribute('data-state', kind); bl.classList.toggle('deficit', kind === 'deficit'); }
+    set1('bar-agree', fill(C.barAgreeFmt, { n: c.agreeCount }));
+    set1('bar-agree-badge', c.enough ? C.enough : C.short);
+    var al = $('bar-line-agree'); if (al) { al.setAttribute('data-state', c.enough ? 'enough' : 'short'); al.classList.toggle('deficit', !c.enough); }
+  }
+  function set1(id, text) { var e = $(id); if (e) e.textContent = text; }
+
+  function reserveChoose(lv) {
+    if (state.reserve.level === lv) return;
+    state.reserve.level = lv;
+    refreshReserve();
+  }
+  function reserveToggle(kind) {
+    var o = state.reserve.open;
+    o[kind] = !o[kind];
+    var btn = $('res-toggle-' + kind), ul = $('res-detail-' + kind);
+    if (btn) { btn.setAttribute('aria-expanded', o[kind] ? 'true' : 'false'); btn.textContent = o[kind] ? T.reserve.detailClose : T.reserve.detailOpen; }
+    if (ul) ul.hidden = !o[kind];
+  }
+  function reserveBack() { state.step = 2; show('plan'); }
+  function reserveNext() { state.step = 4; show('kanchi'); }
+
+  // 選んだ段階に合わせて、ボタンの選択と 6 項目・内訳の数値を書き換える
+  function refreshReserve() {
+    var R = T.reserve, pl = state.plan, lv = state.reserve.level, f = PL.finance(pl.road, pl.park, lv);
+    var set = function (id, text) { var e = $(id); if (e) e.textContent = text; };
+    var btns = document.querySelectorAll('.res-opt');
+    for (var i = 0; i < btns.length; i++) {
+      var on = Number(btns[i].getAttribute('data-level')) === lv;
+      btns[i].setAttribute('aria-checked', on ? 'true' : 'false');
+      btns[i].classList.toggle('on', on);
+    }
+    set('res-plan-line', fill(R.planLine, planNames()));
+    set('res-v-public', pct(f.publicT));
+    set('res-v-reserve', pct(f.reserveT));
+    set('res-v-total', pct(f.totalT));
+    set('res-help-reserve', fill(R.helpReserve, { a: yenNum(f.reserveArea), b: yenNum(PL.area) }));
+    set('res-help-total', fill(R.helpTotal, { p: (f.publicT / 10).toFixed(1), r: (f.reserveT / 10).toFixed(1), t: (f.totalT / 10).toFixed(1) }));
+    set('res-v-income', money(f.income));
+    set('res-help-income', R.incomeItems.sale.name + ' + ' + R.incomeItems.subsidy.name);
+    set('res-v-expense', money(f.expense));
+    set('res-help-expense', R.expenseItems.construction.name + ' + ' + R.expenseItems.reloc.name + ' + ' + R.expenseItems.other.name);
+    var sm = PL.summary(pl.road, pl.park), F = PL.fin;
+    set('res-i-sale', money(f.sale));
+    set('res-c-sale', fill(R.incomeItems.sale.calc, { a: yenNum(f.reserveArea), u: F.reservePrice }));
+    set('res-i-subsidy', money(f.subsidy)); set('res-c-subsidy', R.incomeItems.subsidy.calc);
+    set('res-i-construction', money(f.construction));
+    set('res-c-construction', fill(R.expenseItems.construction.calc, { r: yenNum(sm.roadCost), p: yenNum(sm.parkCost) }));
+    set('res-i-reloc', money(f.reloc));
+    set('res-c-reloc', fill(R.expenseItems.reloc.calc, { t: sm.publicArea, u: F.relocPerArea }));
+    set('res-i-other', money(f.other)); set('res-c-other', R.expenseItems.other.calc);
+    // 収支: 数値は整数の万円のまま表示するので、丸めで黒字・赤字の向きが変わることはない
+    var b = f.balance, kind = b < 0 ? 'deficit' : b > 0 ? 'surplus' : 'even';
+    set('res-v-balance', signedMoney(b));
+    set('res-badge', R[kind]);
+    set('res-verdict', fill(kind === 'deficit' ? R.verdictDeficit : kind === 'surplus' ? R.verdictSurplus : R.verdictEven, { n: yenNum(Math.abs(b)) }));
+    var rb = $('res-row-balance');
+    if (rb) { rb.setAttribute('data-state', kind); rb.classList.toggle('deficit', kind === 'deficit'); }
+    refreshConsent();
+  }
+
+  // ---------- 換地設計(おまかせ)(ステップ④・研修モード) ----------
+  // 8 人の色(換地の塗り・元の土地の枠と線)。色だけに頼らず、丸数字と名前でも対応が分かる
+  var KC_COLORS = [
+    { f: '#f9c9c9', s: '#b3261e' }, { f: '#fbdcb0', s: '#b45f06' }, { f: '#f4ec9a', s: '#7d6e00' }, { f: '#c9eab4', s: '#2f7d3a' },
+    { f: '#b4eadf', s: '#13786a' }, { f: '#bcd8f6', s: '#1a5fd0' }, { f: '#d8c6f2', s: '#6a3fb0' }, { f: '#f6c4e3', s: '#a0287a' },
+  ];
+  function planStats() { // 選んだ事業計画から、結果に使う値(研修モードの判定・講評・換地設計で共通)
+    var pl = state.plan, lv = state.reserve.level;
+    return { f: PL.finance(pl.road, pl.park, lv), rate: PL.rate(pl.road, pl.park, lv, state.designCl), names: planNames() };
+  }
+
+  // 換地の決め方(おまかせ / 自分で設計する)。ステップ④の最初に選び、あとからいつでも切り替えられる
+  function renderKanchiChoice() {
+    var K4 = T.kanchi, mode = state.design.mode;
+    function opt(key, o) {
+      var on = mode === key;
+      return h('button', { class: 'kc-opt' + (on ? ' on' : ''), type: 'button', id: 'kc-choose-' + key, 'aria-pressed': on ? 'true' : 'false', onclick: function () { kanchiSetMode(key); } },
+        h('span', { class: 'kc-opt-name' }, o.name),
+        h('span', { class: 'kc-opt-sub' }, o.sub),
+        on ? h('span', { class: 'kc-opt-on' }, '✓ ' + K4.chooseOn) : null);
+    }
+    return h('section', { class: 'genpo-card kc-choose', id: 'kanchi-choose' },
+      h('h2', null, K4.chooseHeading),
+      h('div', { class: 'kc-opts' }, opt('auto', K4.chooseAuto), opt('self', K4.chooseSelf)));
+  }
+
+  // 「自分で設計する」: 8 人分のピースを置く盤(地権者モードの換地パズルと同じ仕組み)、近さの目安、照応の原則
+  function renderDesignSelf(host) {
+    var D4 = T.design, K4 = T.kanchi, P = T.designPz;
+    usePZ(K.design.make(state.plan.road, state.plan.park, state.reserve.level));
+    function lg(cls, label) { return h('li', null, h('span', { class: 'sw ' + cls }), label); }
+    var wide = PZ.widths.v >= 6 || PZ.widths.h.some(function (m) { return m >= 6; });
+    var narrow = PZ.widths.v < 6 || PZ.widths.h.some(function (m) { return m < 6; });
+    var legend = h('ul', { class: 'legend' },
+      wide ? lg('pz-sw-wide', P.legendWide) : null, narrow ? lg('road', P.legendRoad) : null,
+      lg('pz-sw-park', P.legendPark), lg('pz-sw-free', P.legendFree), lg('pz-sw-home', P.legendHome));
+    var closeList = h('ul', null);
+    D4.close.forEach(function (c, i) {
+      closeList.appendChild(h('li', { class: 'lv' + i, 'data-close': i }, h('span', { class: 'pz-cl-mark lv' + i, 'aria-hidden': 'true' }, c.mark), h('b', null, c.name), ' ' + c.desc));
+    });
+    var guide = h('div', { class: 'pz-guide', id: 'pz-closeguide' },
+      h('h3', null, D4.closeHeading), h('p', null, D4.closeLead),
+      closeList,
+      h('p', { class: 'res-small' }, D4.penNote));
+    var section = h('section', { class: 'genpo-card pz-section', id: 'pz-section' },
+      h('h2', null, D4.boardHeading),
+      h('p', { class: 'lead', id: 'design-intro' }, D4.intro),
+      h('p', { class: 'lead', id: 'pz-howto' }, P.howto),
+      h('div', { class: 'map-wrap pz-wrap' }, renderPuzzleSvg()),
+      h('p', { class: 'pz-stuck', id: 'pz-stuck', role: 'alert', hidden: true }, P.stuckMsg),
+      h('p', { class: 'map-note pz-shape-note' }, P.note),
+      h('div', { class: 'row pz-actions' },
+        h('button', { class: 'btn secondary', type: 'button', id: 'pz-rotate', onclick: pzRotateButton }, '⟳ ' + P.rotate),
+        h('button', { class: 'btn secondary', type: 'button', id: 'pz-hint', onclick: pzHintButton }, P.hint),
+        h('button', { class: 'btn secondary', type: 'button', id: 'pz-reset', onclick: pzReset }, P.reset)),
+      h('button', { class: 'btn secondary next-btn', type: 'button', id: 'design-to-auto', onclick: function () { kanchiSetMode('auto'); } }, K4.switchAuto),
+      h('p', { class: 'pz-msg', id: 'pz-msg', 'aria-live': 'polite' }, ''),
+      legend, guide,
+      h('div', { id: 'pz-status-box' }),
+      h('div', { id: 'pz-result' }));
+    var ruleCard = h('section', { class: 'result-card kc-rule', id: 'kanchi-rule' },
+      h('h2', null, rich(K4.ruleHeading, host)),
+      h('p', null, rich(K4.rule, host)),
+      h('p', { class: 'kc-rule-here' }, D4.ruleSelf));
+    return h('div', { id: 'design-self' }, section, ruleCard);
+  }
+
+  // 結果画面の「換地設計について」: 一文の講評と、8 人の近さ
+  function renderDesignReview(rv) {
+    var DR = T.design.review, cl = state.designCl, ul = h('ul', { class: 'rs-close-list', id: 'rs-close-list' });
+    PL.people.forEach(function (o) {
+      var l = cl[o.id];
+      ul.appendChild(h('li', { class: 'lv' + l, 'data-close': l }, h('b', null, o.owner), ' ', h('span', null, DR.marks[l] + DR.close[l])));
+    });
+    return h('div', { class: 'rs-design', id: 'rs-design' }, h('b', null, DR.heading), h('p', { id: 'rs-design-line' }, rv.designLine), ul);
+  }
+
+  function renderKanchi() {
+    var K4 = T.kanchi, st = planStats(), pl = state.plan;
+    state.step = 4;
+    var host = hintHost('kanchi-hint');
+    var header = h('header', { class: 'header' },
+      h('div', { class: 'topbar' },
+        h('h1', { class: 'map-title' }, K4.heading),
+        h('button', { class: 'menu-btn', type: 'button', id: 'menu-btn', onclick: openMenu }, T.menu.button)),
+      renderProgress());
+    function sw(cls) { return h('span', { class: 'sw ' + cls }); }
+    var mode = state.design.mode, auto = mode === 'auto' ? PL.autoLayout(state.plan.road, state.plan.park) : null;
+    var mapCard = !auto ? null : h('section', { class: 'genpo-card', id: 'kanchi-map' },
+      h('h2', null, K4.mapHeading),
+      h('div', { class: 'map-wrap' }, renderKanchiSvg(auto)),
+      h('ul', { class: 'legend' },
+        h('li', null, sw('kc-sw-new'), K4.legendNew),
+        h('li', null, sw('kc-sw-home'), K4.legendHome),
+        h('li', null, sw('kc-sw-link'), K4.legendLink),
+        h('li', null, sw('kc-sw-other'), K4.legendOther),
+        h('li', null, sw('planroad'), K4.legendRoad),
+        h('li', null, sw('planpark'), K4.legendPark)),
+      h('p', { class: 'map-model-note' }, K4.note));
+    var ruleCard = h('section', { class: 'result-card kc-rule', id: 'kanchi-rule' },
+      h('h2', null, rich(K4.ruleHeading, host)),
+      h('p', null, rich(K4.rule, host)),
+      h('p', { class: 'kc-rule-here' }, K4.ruleHere));
+    var list = h('ol', { class: 'kc-list', id: 'kanchi-list' });
+    (auto ? auto.assign : []).forEach(function (a) {
+      var p = D.parcels.filter(function (q) { return q.id === a.id; })[0];
+      var col = KC_COLORS[a.n - 1];
+      list.appendChild(h('li', { 'data-person': a.id, 'data-near': a.near },
+        h('span', { class: 'kc-num', style: 'background:' + col.f + ';border-color:' + col.s, 'aria-hidden': 'true' }, String(a.n)),
+        h('div', { class: 'kc-row' },
+          h('div', { class: 'kc-row-line' }, h('b', null, fill(T.consent.nameFmt, { n: a.owner })),
+            h('span', { class: 'kc-area' }, fill(K4.areaFmt, { a: p.area, b: PL.areaAfter(p.area, st.f.totalT) }))),
+          h('div', { class: 'kc-near' }, K4.near[a.near]))));
+    });
+    var listCard = h('section', { class: 'genpo-card', id: 'kanchi-listcard' },
+      h('h2', null, K4.listHeading),
+      h('p', { class: 'lead' }, K4.listLead),
+      list,
+      h('p', { class: 'res-small kc-area-note' }, fill(K4.areaNote, { t: (st.f.totalT / 10).toFixed(1) })));
+    var flash = state.design.flash; state.design.flash = '';
+    var body = h('main', { class: 'screen-body plan-screen' },
+      h('p', { class: 'plan-intro', id: 'kanchi-intro' }, rich(K4.intro, host, { auto: true })),
+      host, h('p', { class: 'plan-current' }, fill(T.reserve.planLine, st.names)),
+      flash ? h('p', { class: 'kc-flash', id: 'kanchi-flash', role: 'status' }, flash) : null,
+      renderKanchiChoice(),
+      mode === 'auto' ? mapCard : null, mode === 'auto' ? ruleCard : null, mode === 'auto' ? listCard : null,
+      mode === 'self' ? renderDesignSelf(host) : null,
+      mode === null ? h('p', { class: 'plan-decide-note', id: 'kanchi-choose-note' }, K4.chooseNone) : null,
+      mode ? h('button', { class: 'btn next-btn', type: 'button', id: 'kanchi-next', onclick: kanchiNext, disabled: mode === 'self' }, K4.next) : null,
+      mode ? h('p', { class: 'plan-decide-note', id: 'kanchi-next-note' }, mode === 'self' ? fmt(T.design.nextWait, 8) : K4.nextNote) : null,
+      h('button', { class: 'btn secondary next-btn', type: 'button', id: 'kanchi-back', onclick: kanchiBack }, K4.back));
+    return h('div', { class: 'game-screen' }, header, body);
+  }
+  // 「結果を見る」: 自分で設計したときは、8 つとも置けていて、置いた近さを結果に引き継ぐ。おまかせのときは近さなし
+  function kanchiNext() {
+    if (state.design.mode === 'self') {
+      if (Object.keys(state.puzzle.placed).length < PZ.pieces.length) return;
+      state.designCl = PZ.closenessAll(state.puzzle.placed);
+    } else state.designCl = null;
+    state.step = 5; show('result');
+  }
+  function kanchiResetDesign() { state.design = { mode: null, flash: '' }; state.designCl = null; state.puzzle = newPuzzle(); }
+  function kanchiBack() { kanchiResetDesign(); state.step = 3; show('reserve'); } // 事業計画が変わると盤も変わるので、置いたピースは持ち越さない
+  // 換地の決め方を切り替える。自分で設計する途中(1 つでも置いた)でおまかせに切り替えるときは、置いたピースが消えるので確認を出す
+  function kanchiSetMode(mode) {
+    var cur = state.design.mode;
+    if (mode === cur) return;
+    if (cur === 'self' && mode === 'auto' && Object.keys(state.puzzle.placed).length > 0) { openSwitchConfirm(); return; }
+    kanchiApply(mode, cur === 'self' && mode === 'auto' ? T.design.switched : '');
+  }
+  function kanchiApply(mode, flash) {
+    state.design.mode = mode; state.design.flash = flash || ''; state.puzzle = newPuzzle(); state.designCl = null;
+    show('kanchi');
+    var t = $(mode === 'self' ? 'design-intro' : flash ? 'kanchi-flash' : 'kanchi-map');
+    if (t) window.scrollTo(0, Math.max(0, t.getBoundingClientRect().top + window.pageYOffset - 8));
+  }
+  function openSwitchConfirm() {
+    var D4 = T.design;
+    var card = h('div', { class: 'modal-card', role: 'alertdialog', 'aria-modal': 'true', id: 'switch-card' },
+      h('h2', { id: 'switch-title' }, D4.confirmTitle),
+      h('p', { id: 'switch-message' }, D4.confirmMsg),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn secondary', type: 'button', id: 'switch-cancel', onclick: closeOverlays }, D4.confirmCancel),
+        h('button', { class: 'btn', type: 'button', id: 'switch-ok', onclick: function () { closeOverlays(); kanchiApply('auto', T.design.switched); } }, D4.confirmOk)));
+    var layer = overlayLayer();
+    clear(layer);
+    layer.appendChild(h('div', { class: 'overlay modal', id: 'switch-overlay' }, card));
+    $('switch-cancel').focus();
+  }
+
+
+  // 整理後の町(ステップ②のプレビューと同じ図)に、8 人の換地と、元の土地との対応を重ねる
+  function renderKanchiSvg(auto) {
+    var K4 = T.kanchi, lay = auto.lay;
+    var svg = renderPlanSvg(lay);
+    svg.setAttribute('class', 'map-svg plan-map kc-map');
+    svg.setAttribute('id', 'kanchi-svg');
+    svg.setAttribute('aria-label', K4.mapLabel);
+    var rects = svg.querySelectorAll('.plan-lot'), i;
+    for (i = 0; i < rects.length; i++) rects[i].setAttribute('class', 'plan-lot kc-other');
+    // 公園の文字は、ステップ②のプレビューの文字を使うので、ここでは作り直さない
+    var defs = s('defs', null);
+    KC_COLORS.forEach(function (c, n) {
+      defs.appendChild(s('marker', { id: 'kc-arrow-' + (n + 1), viewBox: '0 0 10 10', refX: 8, refY: 5, markerWidth: 4, markerHeight: 4, orient: 'auto-start-reverse' }, s('path', { d: 'M0 0 L10 5 L0 10 z', fill: c.s })));
+    });
+    svg.appendChild(defs);
+    var g = s('g', { id: 'kanchi-overlay' });
+    // 元の土地の枠(点線)
+    auto.assign.forEach(function (a) {
+      var col = KC_COLORS[a.n - 1];
+      g.appendChild(s('polygon', { class: 'kc-home', 'data-home': a.id, points: a.outline.map(function (q) { return q.join(','); }).join(' '), stroke: col.s }));
+    });
+    // 換地
+    auto.assign.forEach(function (a) {
+      var col = KC_COLORS[a.n - 1], l = a.lot;
+      g.appendChild(s('rect', { class: 'kc-lot', 'data-lot': a.id, x: l.x + 1.5, y: l.y + 1.5, width: l.w - 3, height: l.h - 3, rx: 3, fill: col.f, stroke: col.s }));
+    });
+    // 線(元の土地の中心 → 換地の中心)
+    auto.assign.forEach(function (a) {
+      var col = KC_COLORS[a.n - 1], l = a.lot;
+      g.appendChild(s('line', { class: 'kc-link', 'data-link': a.id, x1: a.home[0], y1: a.home[1], x2: l.x + l.w / 2, y2: l.y + l.h / 2, stroke: col.s, 'marker-end': 'url(#kc-arrow-' + a.n + ')' }));
+    });
+    // 文字は、画面上で一定の大きさ(--k 補正は CSS)にそろえるため、位置は updateKanchiLabels で置く
+    var labels = s('g', { id: 'kanchi-labels' });
+    auto.assign.forEach(function (a) {
+      var col = KC_COLORS[a.n - 1];
+      labels.appendChild(s('g', { class: 'kc-homemark', 'data-homemark': a.id }, s('circle', { class: 'kc-homedot', fill: col.s })));
+      labels.appendChild(s('g', { class: 'kc-lotlabel', 'data-lotlabel': a.id },
+        s('circle', { class: 'kc-lotdot', stroke: col.s }), s('text', { class: 'kc-lotnum' }, String(a.n)),
+        s('text', { class: 'kc-name' }, a.owner)));
+    });
+    g.appendChild(labels);
+    svg.appendChild(g);
+    return svg;
+  }
+  // 画面の縮小率に合わせて、丸数字・名前の大きさと位置を置く(updateMapScale から呼ぶ)
+  function placeKanchiLabels() {
+    var svg = $('kanchi-svg');
+    if (!svg) return;
+    var k = parseFloat(svg.style.getPropertyValue('--k')) || 1.1, auto = PL.autoLayout(state.plan.road, state.plan.park);
+    auto.assign.forEach(function (a) {
+      var l = a.lot, hm = svg.querySelector('[data-homemark="' + a.id + '"]'), ll = svg.querySelector('[data-lotlabel="' + a.id + '"]');
+      if (hm) {
+        hm.querySelector('circle').setAttribute('cx', a.home[0]); hm.querySelector('circle').setAttribute('cy', a.home[1]); hm.querySelector('circle').setAttribute('r', 5 * k);
+      }
+      if (ll) {
+        var dot = ll.querySelector('circle'), num = ll.querySelectorAll('text')[0], nm = ll.querySelectorAll('text')[1];
+        dot.setAttribute('cx', l.x + 4 + 10 * k); dot.setAttribute('cy', l.y + 4 + 10 * k); dot.setAttribute('r', 10 * k);
+        num.setAttribute('x', l.x + 4 + 10 * k); num.setAttribute('y', l.y + 4 + 10 * k);
+        nm.setAttribute('x', l.x + l.w / 2); nm.setAttribute('y', l.y + l.h - 12 * k);
+      }
+    });
+  }
+
+  // ---------- 結果の判定・講評(ステップ⑤・研修モード) ----------
+  function starText(n) { var o = ''; for (var i = 1; i <= 3; i++) o += i <= n ? '★' : '☆'; return o; }
+  function renderTrResult() {
+    var R5 = T.result, st = planStats(), r = st.rate, f = st.f, V = R5.verdicts[r.verdict], rv = PL.reviewTexts(state.plan.road, state.plan.park, state.reserve.level, state.designCl);
+    state.step = 5;
+    var header = h('header', { class: 'header' },
+      h('div', { class: 'topbar' },
+        h('h1', { class: 'map-title' }, R5.heading),
+        h('button', { class: 'menu-btn', type: 'button', id: 'menu-btn', onclick: openMenu }, T.menu.button)),
+      renderProgress());
+    // 1 画面にまとめる主要情報(スクリーンショットで共有できる)。判定・星・選んだ事業計画・合算減歩率・収支・賛成人数
+    var banner = h('div', { class: 'rs-verdict ' + (r.success ? 'ok' : 'ng'), id: 'rs-verdict', 'data-verdict': r.verdict },
+      h('span', { class: 'rs-mark', 'aria-hidden': 'true' }, V.mark),
+      h('div', null, h('div', { class: 'rs-verdict-label' }, R5.verdictLabel), h('b', { class: 'rs-verdict-name', id: 'rs-verdict-name' }, V.name)));
+    function fact(id, label, value, sub) {
+      return h('div', { class: 'rs-fact', id: 'rs-fact-' + id }, h('span', { class: 'rs-fact-label' }, label), h('b', { class: 'rs-fact-value', id: 'rs-v-' + id }, value), sub ? h('span', { class: 'rs-fact-sub' }, sub) : null);
+    }
+    var bkind = r.balance < 0 ? T.reserve.deficit : T.reserve.surplus;
+    var facts = h('div', { class: 'rs-facts' },
+      h('div', { class: 'rs-plan', id: 'rs-plan' }, h('span', { class: 'rs-fact-label' }, R5.planLabel), h('b', { id: 'rs-v-plan' }, fill(R5.planFmt, { r: st.names.r, p: st.names.p }))),
+      fact('total', R5.totalLabel, pct(f.totalT)),
+      fact('balance', R5.balanceLabel, signedMoney(r.balance), (r.balance < 0 ? '▼' : '●') + bkind),
+      fact('agree', R5.agreeLabel, fill(R5.agreeFmt, { n: r.agreeCount }), R5.agreeSub));
+    var starRows = h('ul', { class: 'rs-stars', id: 'rs-stars' });
+    ['balance', 'consent', 'live'].forEach(function (k) {
+      var n = r.stars[k];
+      starRows.appendChild(h('li', { 'data-star': k, 'data-n': n },
+        h('span', { class: 'rs-star-name' }, R5.starNames[k]),
+        h('span', { class: 'rs-star-mark', 'aria-label': fill(R5.starAria, { n: n }) }, starText(n)),
+        h('span', { class: 'rs-star-word' }, R5.starWords[k][n])));
+    });
+    var summary = h('section', { class: 'rs-summary', id: 'rs-summary', 'aria-label': R5.heading }, banner, facts, starRows);
+    // 講評
+    var review = h('section', { class: 'genpo-card rs-review', id: 'rs-review' },
+      h('h2', null, R5.reviewHeading),
+      h('p', { class: 'rs-review-text', id: 'rs-review-text' }, rv.sentences.join('')),
+      state.designCl ? renderDesignReview(rv) : null,
+      h('div', { class: 'rs-hint' + (r.success ? ' ok' : ''), id: 'rs-hint' }, h('b', null, rv.hintLabel), h('p', null, rv.hint)),
+      h('div', { class: 'rs-say', id: 'rs-say' }, h('b', null, R5.sayHeading), h('p', null, '「' + rv.say + '」')),
+      h('p', { class: 'res-small' }, R5.starRule));
+    // 残りの事業の流れ(タイムライン)
+    var tl = h('ol', { class: 'rs-timeline', id: 'rs-timeline' });
+    R5.timeline.forEach(function (it, i) {
+      var ih = hintHost(); // 用語ヒントは、タップした用語のすぐ下に出す
+      tl.appendChild(h('li', { 'data-tl': i },
+        h('span', { class: 'rs-tl-dot', 'aria-hidden': 'true' }, String(i + 1)),
+        h('div', null, h('b', null, rich(it.label, ih)), h('span', { class: 'rs-tl-text' }, it.text), ih)));
+    });
+    var timeline = h('section', { class: 'genpo-card', id: 'rs-timeline-card' },
+      h('h2', null, R5.timelineHeading), h('p', { class: 'lead' }, R5.timelineLead), tl, h('p', { class: 'res-small' }, R5.timelineNote));
+    // 学びのまとめ(5 つ)
+    var learn = h('ol', { class: 'cmp-learn', id: 'rs-learn' });
+    R5.learn.forEach(function (it, i) {
+      var lh = hintHost();
+      learn.appendChild(h('li', { 'data-learn': i }, h('b', { class: 'learn-label' }, it.label), h('span', { class: 'learn-text' }, rich(it.text, lh)), lh));
+    });
+    var learnCard = h('section', { class: 'genpo-card', id: 'rs-learn-card' }, h('h2', null, R5.learnHeading), learn);
+    var buttons = h('div', { class: 'cmp-buttons', id: 'rs-buttons' },
+      h('button', { class: 'btn next-btn', type: 'button', id: 'rs-again', onclick: kanchiBack }, R5.again),
+      h('button', { class: 'btn secondary next-btn', type: 'button', id: 'rs-owner', onclick: function () { startMode('owner'); } }, R5.toOwner),
+      h('button', { class: 'btn secondary next-btn', type: 'button', id: 'rs-title', onclick: function () { state.mode = null; show('title'); } }, R5.toTitle));
+    var body = h('main', { class: 'screen-body result-screen' }, summary, review, timeline, learnCard, buttons, h('p', { class: 'map-note' }, R5.note));
     return h('div', { class: 'game-screen' }, header, body);
   }
 
@@ -1813,7 +2667,7 @@
   }
 
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape' && (state.screen === 'map' || state.screen === 'wip' || state.screen === 'genpo' || state.screen === 'puzzle' || state.screen === 'kouji' || state.screen === 'seisan' || state.screen === 'finish')) {
+    if (e.key === 'Escape' && (state.screen === 'map' || state.screen === 'kanchi' || state.screen === 'result' || state.screen === 'genpo' || state.screen === 'puzzle' || state.screen === 'kouji' || state.screen === 'seisan' || state.screen === 'finish' || state.screen === 'plan' || state.screen === 'reserve')) {
       var layer = overlayLayer();
       if (layer && layer.firstChild) { if (state.selectedId) closePanel(); else closeOverlays(); }
     }
@@ -1832,6 +2686,7 @@
     var svgs = document.querySelectorAll('.map-svg');
     for (var si = 0; si < svgs.length; si++) scaleOneMap(svgs[si]);
     placePieces();
+    placeKanchiLabels();
     relayoutPuzzle();
     koujiLayout(false);
   }
