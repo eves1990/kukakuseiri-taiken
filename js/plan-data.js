@@ -105,11 +105,12 @@
   //   納得度 = (上の式)− CLOSE_PEN[近さ]。近い 0 / やや遠い 5 / 遠い 18 を引く。
   //   おまかせ(cl なし)は、全員を元の位置の近く(近い)に割り当てるので、減点なし(0)。
   var CLOSE_PEN = [0, 5, 18];
-  function consent(roadId, parkId, level, cl) {
+  function consent(roadId, parkId, level, cl, ev) {
     var totT = finance(roadId, parkId, level).totalT, tot = totT / 10, ri = ROAD_IDX[roadId], pi = PARK_IDX[parkId], agree = 0;
+    var adj = evAdj(ev, roadId, parkId, level);
     var people = PEOPLE.map(function (o) {
       var close = cl && cl[o.id] !== undefined && cl[o.id] !== null ? cl[o.id] : null, pen = close === null ? 0 : CLOSE_PEN[close];
-      var raw = o.base - o.a * (tot - 20) + o.p * (pi - 1) + o.r * (ri - 1) - pen;
+      var raw = o.base - o.a * (tot - 20) + o.p * (pi - 1) + o.r * (ri - 1) - pen + (adj ? adj.con[o.id] : 0);
       var score = Math.max(0, Math.min(100, Math.round(raw)));
       var ok = score >= 50;
       if (ok) agree++;
@@ -118,10 +119,76 @@
     return { people: people, agreeCount: agree, total: PEOPLE.length, need: NEED_VOTES, enough: agree >= NEED_VOTES, totalT: totT };
   }
 
+  // ---- 事業途中のできごと(Sprint 13)----
+  // ステップ③の決定のあとに、できごとが 1 つ起きる(「できごとあり」のとき)。4 種類 × 対応 3 つ。
+  // 影響は、これまでの収支・納得度の計算に「上乗せ」するだけ(できごとなしのときは何も変わらない)。
+  //   bal       収支への固定の増減(万円)。マイナスは支出増・収入減
+  //   salePct   保留地処分金に対する割合(例: -0.15 は処分金が 15% 減る)
+  //   constPct  工事費に対する割合(例: -0.12 は工事費が 12% 増える。+0.10 は 10% 減らせる)
+  //   all       全員の納得度の増減 / focus  重視することごと(park 公園 / road 広い道路 / area 面積 / home 住み慣れた場所)の増減 / ids  特定の地権者の増減
+  //   影響は、いま選んでいる計画(保留地の量・工事費)で金額が決まる。ここでは「選んだ対応の影響の合計」を持つ。
+  var EVENTS = [
+    { id: 'land', opts: [
+      { id: 'sell', salePct: -0.15 },
+      { id: 'wait', bal: -30, salePct: -0.05, all: -2 },
+      { id: 'trim', salePct: -0.15, constPct: 0.10, focus: { park: -6, road: -6 } },
+    ] },
+    { id: 'cost', opts: [
+      { id: 'pay', constPct: -0.12 },
+      { id: 'scope', constPct: -0.04, focus: { park: -5, road: -5 } },
+      { id: 'phase', bal: -30, constPct: -0.06, all: -2 },
+    ] },
+    { id: 'oppose', opts: [
+      { id: 'talk', bal: -40, ids: { P2: -3, P3: -3 } },
+      { id: 'care', bal: -150 },
+      { id: 'push', all: -4, ids: { P2: -14, P3: -14 } }, // 説明を省くと不信が全員に広がる(標準+中+7% では賛成5人で不成立。話し合いなら6人で成立)
+    ] },
+    { id: 'relic', opts: [
+      { id: 'dig', bal: -220, all: -1 },
+      { id: 'avoid', bal: -90, focus: { road: -12 } },
+      { id: 'grant', bal: -100, all: -2 },
+    ] },
+  ];
+  var EVENT_BY = {};
+  EVENTS.forEach(function (e) { EVENT_BY[e.id] = e; });
+  function evOpt(ev) { // ev = { id, opt }。対応を選んでいなければ null
+    if (!ev || ev.opt === undefined || ev.opt === null || !EVENT_BY[ev.id]) return null;
+    return EVENT_BY[ev.id].opts.filter(function (o) { return o.id === ev.opt; })[0] || null;
+  }
+  // 選んだ対応の影響: { balance(万円・整数), con: { 地権者の id: 納得度の増減 } }。できごとなし・対応未選択なら null
+  function evAdj(ev, roadId, parkId, level) {
+    var o = evOpt(ev);
+    if (!o) return null;
+    var f = finance(roadId, parkId, level);
+    var con = {};
+    PEOPLE.forEach(function (p) { con[p.id] = (o.all || 0) + (o.focus && o.focus[p.focus] ? o.focus[p.focus] : 0) + (o.ids && o.ids[p.id] ? o.ids[p.id] : 0); });
+    return { balance: Math.round((o.bal || 0) + (o.salePct || 0) * f.sale + (o.constPct || 0) * f.construction), con: con };
+  }
+  // 次に出すできごとを選ぶ。history = これまでに出たできごとの id(古い順)。
+  //   直前と同じものは出さない(= 2 回続けて同じにならない → 3 回遊べば必ず 2 種類以上)。
+  //   そのうえで、最近の 8 回であまり出ていないものを優先し、同じ優先度の中から rnd() で選ぶ。
+  function pickEvent(history, rnd) {
+    var last = history.length ? history[history.length - 1] : null, recent = history.slice(-8), best = null, pool = [];
+    EVENTS.forEach(function (e) {
+      if (e.id === last) return;
+      var n = recent.filter(function (x) { return x === e.id; }).length;
+      if (best === null || n < best) { best = n; pool = [e.id]; } else if (n === best) pool.push(e.id);
+    });
+    return pool[Math.floor((rnd ? rnd() : Math.random()) * pool.length) % pool.length];
+  }
+  // 影響の表示用: 納得度の増減を「同じ増減の人」ごとにまとめる。[{ delta, ids: [...] }]。増減なしの人は含めない
+  function evConsentGroups(adj) {
+    var by = {}, out = [];
+    PEOPLE.forEach(function (p) { var d = adj.con[p.id]; if (d) (by[d] = by[d] || []).push(p.id); });
+    Object.keys(by).map(Number).sort(function (a, b) { return a - b; }).forEach(function (d) { out.push({ delta: d, ids: by[d] }); });
+    return out;
+  }
+
   // 収支と賛成人数をあわせた見方(Sprint 10 の結果判定でも使う)
-  function outlook(roadId, parkId, level, cl) {
-    var f = finance(roadId, parkId, level), c = consent(roadId, parkId, level, cl);
-    return { balance: f.balance, deficit: f.balance < 0, agreeCount: c.agreeCount, shortage: !c.enough, success: f.balance >= 0 && c.enough };
+  function outlook(roadId, parkId, level, cl, ev) {
+    var f = finance(roadId, parkId, level), c = consent(roadId, parkId, level, cl, ev), adj = evAdj(ev, roadId, parkId, level);
+    var bal = f.balance + (adj ? adj.balance : 0);
+    return { balance: bal, deficit: bal < 0, agreeCount: c.agreeCount, shortage: !c.enough, success: bal >= 0 && c.enough };
   }
 
   // ---- 換地設計(おまかせ)と結果の判定(Sprint 10)----
@@ -192,23 +259,28 @@
   function starConsent(n) { return n < NEED_VOTES ? 1 : n === NEED_VOTES ? 2 : 3; }
   function starLive(n) { return n <= 2 ? 1 : n === 3 ? 2 : 3; }
   // cl: 自分で設計したときの近さ(Sprint 12)。autoAgree = おまかせなら賛成は何人か、designShort = 賛成不足が「換地の置き方」のせいか
-  function rate(roadId, parkId, level, cl) {
-    var o = outlook(roadId, parkId, level, cl), sm = summary(roadId, parkId), f = finance(roadId, parkId, level);
-    var oa = cl ? outlook(roadId, parkId, level) : o;
+  // ev: 事業途中のできごと(Sprint 13)。できごとの影響は、収支・納得度に上乗せして数える(ev なしなら従来と同じ)
+  //   evDeficit / evShort = 「できごとがなければ」赤字でない / 賛成不足でないのに、できごとの影響でそうなった
+  function rate(roadId, parkId, level, cl, ev) {
+    var o = outlook(roadId, parkId, level, cl, ev), sm = summary(roadId, parkId), f = finance(roadId, parkId, level);
+    var oa = cl ? outlook(roadId, parkId, level, undefined, ev) : o;
+    var hasEv = !!evOpt(ev), ob = hasEv ? outlook(roadId, parkId, level, cl) : o;
     var verdict = o.success ? 'success' : o.deficit && o.shortage ? 'both' : o.deficit ? 'deficit' : 'shortage';
     return {
       verdict: verdict, success: o.success, deficit: o.deficit, shortage: o.shortage,
       balance: o.balance, agreeCount: o.agreeCount, livability: sm.livability, totalT: f.totalT,
       autoAgree: oa.agreeCount, autoSuccess: oa.success, designShort: o.shortage && !oa.shortage,
+      hasEvent: hasEv, baseBalance: ob.balance, baseAgree: ob.agreeCount, baseSuccess: ob.success,
+      evDeficit: hasEv && o.deficit && !ob.deficit, evShort: hasEv && o.shortage && !ob.shortage,
       stars: { balance: starBalance(o.balance), consent: starConsent(o.agreeCount), live: starLive(sm.livability) },
     };
   }
   // 改善のヒント: 成立する組み合わせのうち、いまの案からの変更がいちばん少ないもの(変える項目の数 → 住みやすさの高さ → 保留地の段階の差の小ささ。道路・公園を削る案より、保留地の調整を先に勧める)
   // 戻り値 { road, park, level, changes: ['reserve' | 'park' | 'road', ...], balance, agreeCount }。成立する組み合わせがなければ null
-  function advice(roadId, parkId, level) {
+  function advice(roadId, parkId, level, ev) {
     var best = null;
     ROADS.forEach(function (r) { PARKS.forEach(function (p) { RESERVE_T.forEach(function (t, lv) {
-      var o = outlook(r.id, p.id, lv);
+      var o = outlook(r.id, p.id, lv, undefined, ev);
       if (!o.success) return;
       var ch = [];
       if (lv !== level) ch.push('reserve');
@@ -248,28 +320,88 @@
     else t = same ? DR.midSame : DR.mid;
     return t.replace('{x}', nameList(far.length ? far : mid)).replace('{m}', mid.length).replace('{a}', r.autoAgree).replace('{n}', r.agreeCount);
   }
-  function reviewTexts(roadId, parkId, level, cl) {
-    var R5 = K.texts.result, r = rate(roadId, parkId, level, cl), v = r.verdict;
+  // ---- できごと(Sprint 13)の表示用の値と文面 ----
+  function signedYen(n) { return (n > 0 ? '+' : n < 0 ? '−' : '±') + yenN(Math.abs(n)) + K.texts.reserve.yen; } // +120万円 / −120万円(符号と文字で示す)
+  function evNames(ids, many) { // 4 人まで名前、それより多いときは人数(ほかの人がいるときは「ほかの○人」)
+    if (ids.length === PEOPLE.length) return K.texts.event.everyone;
+    if (ids.length <= 4) return nameList4(ids);
+    return many ? K.texts.event.others.replace('{n}', ids.length) : ids.length + '人';
+  }
+  function nameList4(ids) { return ids.map(function (id) { return PEOPLE.filter(function (o) { return o.id === id; })[0].owner + 'さん'; }).join('・'); }
+  function evConsentText(adj) { // 納得度の変化: 「全員 −3」「石井さん・上田さん −14、ほかの6人 −2」。変化がなければ「変わらない」
+    var g = evConsentGroups(adj);
+    if (!g.length) return K.texts.event.consentNone;
+    return g.map(function (x) { return evNames(x.ids, g.length > 1) + ' ' + (x.delta > 0 ? '+' : '−') + Math.abs(x.delta); }).join('、');
+  }
+  // 選んだ対応の影響(できごとの画面と結果の講評で共通)。ev の対応を選んでいなければ null
+  function evEffect(roadId, parkId, level, cl, ev) {
+    if (!evOpt(ev)) return null;
+    var r = rate(roadId, parkId, level, cl, ev), adj = evAdj(ev, roadId, parkId, level);
+    return {
+      id: ev.id, opt: ev.opt, adj: adj, rate: r,
+      balBefore: r.baseBalance, balAfter: r.balance, dBalance: adj.balance, dText: signedYen(adj.balance),
+      agreeBefore: r.baseAgree, agreeAfter: r.agreeCount, consentText: evConsentText(adj),
+    };
+  }
+  // 成立しないとき、できごとへの対応を変えれば(計画・換地はそのまま)成立する対応。いちばん余裕のあるもの。なければ null
+  function evAlternative(roadId, parkId, level, cl, ev) {
+    var best = null;
+    EVENT_BY[ev.id].opts.forEach(function (o) {
+      if (o.id === ev.opt) return;
+      var x = outlook(roadId, parkId, level, cl, { id: ev.id, opt: o.id });
+      if (!x.success) return;
+      if (!best || x.agreeCount > best.agreeCount || (x.agreeCount === best.agreeCount && x.balance > best.balance)) best = { opt: o.id, balance: x.balance, agreeCount: x.agreeCount };
+    });
+    return best;
+  }
+  function eventBlock(roadId, parkId, level, cl, ev) { // 結果画面「できごとについて」: 起きたこと・対応の一文と、影響の一文
+    var ET = K.texts.event, RT = ET.result, e = evEffect(roadId, parkId, level, cl, ev), r = e.rate, def = ET.events[ev.id];
+    var tail = r.success ? RT.tailOk : r.evDeficit && r.evShort ? RT.tailBoth : r.evDeficit ? RT.tailDeficit : r.evShort ? RT.tailShort : RT.tailBefore;
+    return {
+      id: ev.id, opt: ev.opt, heading: RT.heading,
+      line: RT.line.replace('{e}', def.title).replace('{o}', def.opts[ev.opt].name),
+      effect: RT.effect.replace('{d}', e.dText).replace('{a}', e.agreeBefore).replace('{n}', e.agreeAfter) + tail,
+      money: e.dText, consent: e.consentText, balAfter: e.balAfter, agreeBefore: e.agreeBefore, agreeAfter: e.agreeAfter,
+    };
+  }
+  function reviewTexts(roadId, parkId, level, cl, ev) {
+    var R5 = K.texts.result, r = rate(roadId, parkId, level, cl, ev), v = r.verdict, ET = K.texts.event;
     var pens = !!cl && PEOPLE.some(function (o) { return cl[o.id] === 1 || cl[o.id] === 2; });
     var vars = { b: yenN(Math.abs(r.balance)), n: r.agreeCount, t: (r.totalT / 10).toFixed(1) };
     var f = function (t) { return t.replace(/\{([a-z])\}/g, function (m, k) { return vars[k]; }); };
     var s2;
+    // 原因が「換地の置き方」(designShort)・「できごと」(evDeficit / evShort)のときは、その専用の文にする。換地を優先
+    var causeKey = null;
+    if (v !== 'success') {
+      if (r.designShort && (v === 'shortage' || v === 'both')) causeKey = v + 'Design';
+      else if (v === 'shortage' && r.evShort) causeKey = 'shortageEvent';
+      else if (v === 'deficit' && r.evDeficit) causeKey = 'deficitEvent';
+      else if (v === 'both' && (r.evDeficit || r.evShort)) causeKey = 'bothEvent';
+    }
     if (v === 'success') s2 = r.stars.live === 1 ? (ROAD_BY[roadId].pts === 0 && PARK_BY[parkId].pts === 0 ? R5.review2.successLive : PARK_BY[parkId].pts === 0 ? R5.review2.successLivePark : R5.review2.successLiveRoad) : r.stars.consent === 2 ? R5.review2.successConsent : r.stars.balance === 2 ? R5.review2.successBalance : R5.review2.success;
-    else s2 = r.designShort && (v === 'shortage' || v === 'both') ? R5.review2[v + 'Design'] : R5.review2[v];
+    else s2 = R5.review2[causeKey || v];
     // 説明に使えるひとこと: 住みやすさ星 1 の成立は、案ごとに言い分ける(道路・公園とも控えめ / 公園が小さな広場 / 道路が幅 4m)
-    var sayKey = r.designShort && (v === 'shortage' || v === 'both') ? v + 'Design' : v;
+    var sayKey = causeKey || v;
     if (v === 'success' && r.stars.live === 1) sayKey = ROAD_BY[roadId].pts === 0 && PARK_BY[parkId].pts === 0 ? 'successLive' : PARK_BY[parkId].pts === 0 ? 'successLivePark' : 'successLiveRoad';
     var out = { verdict: v, sentences: [f(R5.review1[v]), f(s2)], say: f(R5.says[sayKey]), advice: null };
     if (cl) { out.designLine = designLine(r, cl); out.designPens = pens; }
+    if (r.hasEvent) out.event = eventBlock(roadId, parkId, level, cl, ev);
     if (v === 'success') { out.hintLabel = R5.hintLabelOk; out.hint = R5.review3Ok; }
     else {
-      var ad = advice(roadId, parkId, level);
+      var ad = advice(roadId, parkId, level, ev), alt = r.hasEvent ? evAlternative(roadId, parkId, level, cl, ev) : null;
       out.advice = ad;
       out.hintLabel = R5.hintLabelFail;
       if (cl && r.autoSuccess) { // 計画はそのままで、換地を「おまかせ」にすれば成立する(換地の置き方が原因)
         out.advice = null; out.hintAuto = true;
         out.hint = K.texts.design.review.hintAuto.replace('{n}', r.autoAgree);
-      } else out.hint = ad ? R5.hintFmt.replace('{c}', adviceParts(ad, level)).replace('{bal}', R5.hintBalance.replace('{x}', yenN(ad.balance))).replace('{n}', ad.agreeCount).replace('{l}', (ad.live < r.livability ? (starLive(ad.live) === 1 ? R5.hintLiveLow : R5.hintLiveDown) : '') + (pens ? K.texts.design.review.hintAssume : '')) : '';
+      } else if (ad) {
+        out.hint = R5.hintFmt.replace('{c}', adviceParts(ad, level)).replace('{bal}', R5.hintBalance.replace('{x}', yenN(ad.balance))).replace('{n}', ad.agreeCount).replace('{l}', (ad.live < r.livability ? (starLive(ad.live) === 1 ? R5.hintLiveLow : R5.hintLiveDown) : '') + (pens ? K.texts.design.review.hintAssume : '') + (r.hasEvent ? ET.hintSame : ''));
+        if (alt) { out.hint += ET.hintAlt.replace('{o}', ET.events[ev.id].opts[alt.opt].name); out.hintEventAlt = alt; }
+        else if (r.hasEvent) out.hint += ET.hintNoAlt; // どの対応に変えても、この計画のままでは成立しない(evAlternative が null)
+      } else if (alt) { // 計画をどう変えても成立しないが、できごとへの対応を変えれば成立する
+        out.hint = ET.hintOnly.replace('{o}', ET.events[ev.id].opts[alt.opt].name).replace('{bal}', R5.hintBalance.replace('{x}', yenN(alt.balance))).replace('{n}', alt.agreeCount);
+        out.hintEventAlt = alt;
+      } else out.hint = '';
     }
     return out;
   }
@@ -358,5 +490,6 @@
     summary: summary, finance: finance, layout: layout, verify: verify,
     people: PEOPLE, needVotes: NEED_VOTES, consent: consent, outlook: outlook, faceLevel: faceLevel,
     autoLayout: autoLayout, areaAfter: areaAfter, rate: rate, advice: advice, closePen: CLOSE_PEN, reviewTexts: reviewTexts, starBal: STAR_BAL,
+    events: EVENTS, eventBy: EVENT_BY, evAdj: evAdj, evEffect: evEffect, evAlternative: evAlternative, pickEvent: pickEvent, evOpt: evOpt, signedYen: signedYen,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

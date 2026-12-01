@@ -31,6 +31,8 @@
     settleSeen: null, // 清算金の画面で、前に見せた結果(置き直したときの比較用)
     design: { mode: null, flash: '' }, // 研修モードのステップ④: 換地の決め方 null(まだ選んでいない) | 'auto'(おまかせ) | 'self'(自分で設計する)
     designCl: null, // 自分で設計した結果の近さ { 人の id: 0 近い | 1 やや遠い | 2 遠い }。おまかせのときは null
+    events: null, // 研修モード: できごとあり(true) / なし(false)。開始時に選ぶ
+    event: null, // 研修モード: 今回のプレイで起きたできごと { id, opt(選んだ対応の id。まだなら null) }
   };
   function newPuzzle() { return { placed: {}, rot: {}, selected: null, hint: null, stuck: false }; }
   var hintTimer = null;
@@ -154,13 +156,14 @@
     clear(root);
     root.appendChild(h('div', { id: 'overlay-layer' }));
     stopGenpo(); stopPuzzle(); stopKouji();
-    var el = screen === 'title' ? renderTitle() : screen === 'notice' ? renderNotice() : screen === 'kanchi' ? renderKanchi() : screen === 'result' ? renderTrResult() : screen === 'briefing' ? renderBriefing() : screen === 'genpo' ? renderGenpo() : screen === 'puzzle' ? renderPuzzle() : screen === 'kouji' ? renderKouji() : screen === 'seisan' ? renderSeisan() : screen === 'finish' ? renderFinish() : screen === 'plan' ? renderPlan() : screen === 'reserve' ? renderReserve() : renderMap();
+    var el = screen === 'title' ? renderTitle() : screen === 'notice' ? renderNotice() : screen === 'kanchi' ? renderKanchi() : screen === 'evsel' ? renderEvSel() : screen === 'event' ? renderEvent() : screen === 'result' ? renderTrResult() : screen === 'briefing' ? renderBriefing() : screen === 'genpo' ? renderGenpo() : screen === 'puzzle' ? renderPuzzle() : screen === 'kouji' ? renderKouji() : screen === 'seisan' ? renderSeisan() : screen === 'finish' ? renderFinish() : screen === 'plan' ? renderPlan() : screen === 'reserve' ? renderReserve() : renderMap();
     root.insertBefore(el, root.firstChild);
     window.scrollTo(0, 0);
     if (screen === 'map') { refreshDiscovery(); startHintTimer(); }
     if (screen === 'briefing') refreshBriefing();
     if (screen === 'plan') refreshPlan();
     if (screen === 'reserve') refreshReserve();
+    if (screen === 'event') refreshEvent();
     updateMapScale();
     flushAuto();
     if (screen === 'genpo') startGenpo();
@@ -192,11 +195,12 @@
     state.consent = { selected: null };
     state.puzzleShown = false; state.scene = 0; state.scenesDone = false; state.settleSeen = null;
     state.design = { mode: null, flash: '' }; state.designCl = null;
+    state.events = null; state.event = null;
     usePZ(K.puzzle);
     state.selectedId = null;
     state.briefing = { asked: {}, open: null };
     state.found = {}; state.skipped = false; state.hintOn = false; state.justCompleted = false; state.seen = {};
-    show('notice');
+    show(mode === 'trainee' ? 'evsel' : 'notice'); // 研修モードは、はじめに「できごとあり/なし」を選ぶ
   }
 
   // ---------- 注意書き ----------
@@ -1020,7 +1024,7 @@
     g.appendChild(s('rect', { class: 'pz-banner-bg ' + kind, x: x, y: y, width: w, height: hgt, rx: 10 }));
     lines.forEach(function (t, i) { g.appendChild(s('text', { class: 'pz-banner-text', x: x + w / 2, y: y + 7 + lh * (i + 0.5) }, t)); });
     if (pz.bannerTimer) clearTimeout(pz.bannerTimer);
-    pz.bannerTimer = setTimeout(function () { var b = $('pz-banner'); if (b) clear(b); pz.bannerTimer = null; }, 2600);
+    pz.bannerTimer = setTimeout(function () { var b = $('pz-banner'); if (b) clear(b); pz.bannerTimer = null; }, 1600);
   }
   function pzReason(reason) {
     var P = PX();
@@ -1347,7 +1351,7 @@
   // 8 つ置けたときの結果: 地権者ごとの近さと納得度(おまかせ → いま)、賛成人数
   function pzAdvResult(res, wasDone) {
     var DR = T.design, pl = state.plan, lv = state.reserve.level, st = state.puzzle;
-    var cl = PZ.closenessAll(st.placed), c0 = PL.consent(pl.road, pl.park, lv), c1 = PL.consent(pl.road, pl.park, lv, cl);
+    var cl = PZ.closenessAll(st.placed), c0 = PL.consent(pl.road, pl.park, lv, null, curEv()), c1 = PL.consent(pl.road, pl.park, lv, cl, curEv());
     var tb = h('tbody', null);
     PZ.pieces.forEach(function (p, i) {
       var a = c0.people[i], b = c1.people[i], l = cl[p.id];
@@ -2127,7 +2131,12 @@
     if (ul) ul.hidden = !o[kind];
   }
   function reserveBack() { state.step = 2; show('plan'); }
-  function reserveNext() { state.step = 4; show('kanchi'); }
+  function reserveNext() {
+    if (state.events) { // できごとあり: 今回のできごとを決めて(まだなら)、できごとの画面へ
+      if (!state.event) state.event = { id: evPick(), opt: null };
+      state.step = 3; show('event');
+    } else { state.step = 4; show('kanchi'); }
+  }
 
   // 選んだ段階に合わせて、ボタンの選択と 6 項目・内訳の数値を書き換える
   function refreshReserve() {
@@ -2168,6 +2177,125 @@
     refreshConsent();
   }
 
+  // ---------- 事業途中のできごと(ステップ③の決定のあと・研修モード) ----------
+  // これまでに出たできごとの記録。ブラウザに保存できないとき(プライベートブラウズなど)は、開いている間だけ覚える
+  var EV_KEY = 'kukaku-seiri-events', evHist = null;
+  function evHistory() {
+    if (evHist) return evHist;
+    evHist = [];
+    try {
+      var v = JSON.parse(window.localStorage.getItem(EV_KEY) || '[]');
+      if (Array.isArray(v)) evHist = v.filter(function (id) { return typeof id === 'string' && PL.eventBy[id]; }).slice(-8);
+    } catch (e) { evHist = []; }
+    return evHist;
+  }
+  function evPick() { // 直前と同じものは出さず、最近あまり出ていないものを優先(3 回遊べば必ず 2 種類以上)
+    var hist = evHistory(), id = PL.pickEvent(hist, Math.random);
+    hist.push(id);
+    if (hist.length > 8) hist.splice(0, hist.length - 8);
+    try { window.localStorage.setItem(EV_KEY, JSON.stringify(hist)); } catch (e) { /* 保存できなくても続ける */ }
+    return id;
+  }
+  function curEv() { return state.mode === 'trainee' && state.events && state.event && state.event.opt !== null ? state.event : null; }
+  // 結果画面から、その場で換地を「おまかせ」に切り替えて、結果を見なおす(ヒント「おまかせに切り替える」を押せるように)
+  function resultToAuto() {
+    state.design = { mode: 'auto', flash: '' }; state.designCl = null; state.puzzle = newPuzzle();
+    state.step = 5; show('result');
+  }
+  function trAgain() { state.event = null; kanchiBack(); } // 「条件を変えてもう一度」: 新しいできごとを引く
+
+  // 開始時: できごとあり / なし
+  function renderEvSel() {
+    var E = T.event;
+    function opt(on, o) {
+      return h('button', { class: 'kc-opt', type: 'button', id: 'ev-choose-' + (on ? 'on' : 'off'), onclick: function () { state.events = on; show('notice'); } },
+        h('span', { class: 'kc-opt-name' }, o.name),
+        h('span', { class: 'kc-opt-sub' }, o.sub));
+    }
+    return h('div', { class: 'game-screen' },
+      h('header', { class: 'header' }, h('div', { class: 'topbar' }, h('h1', { class: 'map-title' }, T.modes.trainee.label))),
+      h('main', { class: 'screen-body plan-screen' },
+        h('section', { class: 'genpo-card kc-choose', id: 'ev-select' },
+          h('h2', null, E.selHeading),
+          h('div', { class: 'kc-opts' }, opt(true, E.on), opt(false, E.off)))));
+  }
+
+  function renderEvent() {
+    var E = T.event, def = E.events[state.event.id], ev = PL.eventBy[state.event.id];
+    state.step = 3;
+    var header = h('header', { class: 'header' },
+      h('div', { class: 'topbar' },
+        h('h1', { class: 'map-title' }, E.heading),
+        h('button', { class: 'menu-btn', type: 'button', id: 'menu-btn', onclick: openMenu }, T.menu.button)),
+      renderProgress());
+    var opts = h('div', { class: 'kc-opts ev-opts', role: 'radiogroup', 'aria-label': E.chooseHeading, id: 'ev-opts' });
+    ev.opts.forEach(function (o) {
+      opts.appendChild(h('button', { class: 'kc-opt ev-opt', type: 'button', role: 'radio', 'aria-checked': 'false', 'data-opt': o.id, id: 'ev-opt-' + o.id, onclick: function () { eventChoose(o.id); } },
+        h('span', { class: 'kc-opt-name' }, def.opts[o.id].name),
+        h('span', { class: 'kc-opt-sub' }, def.opts[o.id].sub)));
+    });
+    var body = h('main', { class: 'screen-body plan-screen' },
+      h('section', { class: 'genpo-card ev-card', id: 'ev-card', 'data-event': state.event.id },
+        h('span', { class: 'ev-badge' }, '⚠ ' + E.badge),
+        h('h2', { id: 'ev-title' }, def.title),
+        h('p', { class: 'lead', id: 'ev-text' }, def.text),
+        h('p', { class: 'ev-learn', id: 'ev-learn' }, def.learn)),
+      h('p', { class: 'plan-current' }, fill(T.reserve.planLine, planNames())),
+      h('section', { class: 'genpo-card', id: 'ev-choose' }, h('h2', null, E.chooseHeading), opts),
+      h('section', { class: 'genpo-card ev-effect', id: 'ev-effect', 'aria-live': 'polite', hidden: true }),
+      h('button', { class: 'btn next-btn', type: 'button', id: 'ev-next', onclick: eventNext, disabled: true }, E.next),
+      h('p', { class: 'plan-decide-note', id: 'ev-next-note' }, E.nextNone),
+      h('button', { class: 'btn secondary next-btn', type: 'button', id: 'ev-back', onclick: eventBack }, E.back));
+    return h('div', { class: 'game-screen' }, header, body);
+  }
+  function eventChoose(optId) { state.event.opt = optId; refreshEvent(); var e = $('ev-effect'); if (e && e.scrollIntoView) e.scrollIntoView({ block: 'nearest', behavior: 'auto' }); }
+  function eventNext() { if (!state.event || state.event.opt === null) return; state.step = 4; show('kanchi'); }
+  // できごとの画面から「減歩・保留地の調整にもどる」: ステップ③(保留地)へ。引いたできごとは変えない(戻るたびに引き直せないように)
+  function eventBack() { state.step = 3; show('reserve'); }
+  // 選んだ対応を示し、その影響(収支・納得度・賛成人数の変化量)を、符号と文字で表示する
+  function refreshEvent() {
+    var E = T.event, opt = state.event.opt, pl = state.plan, lv = state.reserve.level;
+    var btns = document.querySelectorAll('.ev-opt');
+    for (var i = 0; i < btns.length; i++) {
+      var on = btns[i].getAttribute('data-opt') === opt;
+      btns[i].setAttribute('aria-checked', on ? 'true' : 'false');
+      btns[i].classList.toggle('on', on);
+      var mark = btns[i].querySelector('.kc-opt-on');
+      if (on && !mark) btns[i].appendChild(h('span', { class: 'kc-opt-on' }, '✓ ' + T.kanchi.chooseOn));
+      if (!on && mark) btns[i].removeChild(mark);
+    }
+    var box = $('ev-effect'), nb = $('ev-next'), nn = $('ev-next-note');
+    if (opt === null) { if (box) box.hidden = true; if (nb) nb.disabled = true; if (nn) nn.textContent = E.nextNone; return; }
+    var e = PL.evEffect(pl.road, pl.park, lv, null, state.event), r = e.rate;
+    var bk = r.balance < 0 ? 'deficit' : r.balance > 0 ? 'surplus' : 'even';
+    clear(box);
+    box.hidden = false;
+    box.appendChild(h('h2', null, E.effHeading));
+    box.appendChild(h('div', { class: 'ev-row' + (r.balance < 0 ? ' bad' : ''), id: 'ev-eff-balance', 'data-balance': r.balance },
+      h('span', { class: 'ev-label' }, E.effBalance),
+      h('b', { class: 'ev-value' }, fill(E.effMoneyFmt, { a: signedMoney(e.balBefore).replace(T.reserve.yen, ''), b: signedMoney(e.balAfter).replace(T.reserve.yen, '') })),
+      h('span', { class: 'res-badge ev-badge2' + (r.balance < 0 ? ' bad' : '') }, T.reserve[bk]),
+      h('span', { class: 'ev-change' }, E.effBalanceChange + ' ' + e.dText)));
+    box.appendChild(h('div', { class: 'ev-row', id: 'ev-eff-consent' },
+      h('span', { class: 'ev-label' }, E.effConsent),
+      h('b', { class: 'ev-value' }, e.consentText)));
+    box.appendChild(h('div', { class: 'ev-row' + (r.shortage ? ' bad' : ''), id: 'ev-eff-agree', 'data-agree': r.agreeCount },
+      h('span', { class: 'ev-label' }, E.effAgree),
+      h('b', { class: 'ev-value' }, fill(E.effAgreeFmt, { a: e.agreeBefore, n: e.agreeAfter })),
+      h('span', { class: 'res-badge ev-badge2' + (r.shortage ? ' bad' : '') }, r.shortage ? T.consent.short : T.consent.enough),
+      h('span', { class: 'ev-change' }, E.effAgreeNeed)));
+    if (nb) nb.disabled = false;
+    if (nn) nn.textContent = '';
+  }
+  // 結果画面の講評の中の「できごとについて」
+  function renderEventReview(ev) {
+    return h('div', { class: 'rs-design rs-event', id: 'rs-event', 'data-event': ev.id, 'data-opt': ev.opt },
+      h('b', null, ev.heading),
+      h('p', { id: 'rs-event-line' }, ev.line),
+      h('p', { id: 'rs-event-effect' }, ev.effect),
+      h('p', { id: 'rs-event-consent' }, T.event.effConsent + ':' + ev.consent));
+  }
+
   // ---------- 換地設計(おまかせ)(ステップ④・研修モード) ----------
   // 8 人の色(換地の塗り・元の土地の枠と線)。色だけに頼らず、丸数字と名前でも対応が分かる
   var KC_COLORS = [
@@ -2176,7 +2304,7 @@
   ];
   function planStats() { // 選んだ事業計画から、結果に使う値(研修モードの判定・講評・換地設計で共通)
     var pl = state.plan, lv = state.reserve.level;
-    return { f: PL.finance(pl.road, pl.park, lv), rate: PL.rate(pl.road, pl.park, lv, state.designCl), names: planNames() };
+    return { f: PL.finance(pl.road, pl.park, lv), rate: PL.rate(pl.road, pl.park, lv, state.designCl, curEv()), names: planNames() };
   }
 
   // 換地の決め方(おまかせ / 自分で設計する)。ステップ④の最初に選び、あとからいつでも切り替えられる
@@ -2403,9 +2531,23 @@
   }
 
   // ---------- 結果の判定・講評(ステップ⑤・研修モード) ----------
+  // 折りたたみ(ボタンで開閉。閉じている間は、画面に表示される説明文に数えない)
+  function foldBox(id, openLabel, content) {
+    var body = h('div', { class: 'fold-body', id: id + '-body', hidden: true }, content);
+    var btn = h('button', {
+      class: 'btn secondary fold-btn', type: 'button', id: id + '-btn', 'aria-expanded': 'false', 'aria-controls': id + '-body',
+      onclick: function () {
+        var open = body.hidden;
+        body.hidden = !open;
+        btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        btn.textContent = open ? T.result.foldClose : openLabel;
+      },
+    }, openLabel);
+    return h('div', { class: 'fold', id: id }, btn, body);
+  }
   function starText(n) { var o = ''; for (var i = 1; i <= 3; i++) o += i <= n ? '★' : '☆'; return o; }
   function renderTrResult() {
-    var R5 = T.result, st = planStats(), r = st.rate, f = st.f, V = R5.verdicts[r.verdict], rv = PL.reviewTexts(state.plan.road, state.plan.park, state.reserve.level, state.designCl);
+    var R5 = T.result, st = planStats(), r = st.rate, f = st.f, V = R5.verdicts[r.verdict], rv = PL.reviewTexts(state.plan.road, state.plan.park, state.reserve.level, state.designCl, curEv());
     state.step = 5;
     var header = h('header', { class: 'header' },
       h('div', { class: 'topbar' },
@@ -2438,10 +2580,12 @@
     var review = h('section', { class: 'genpo-card rs-review', id: 'rs-review' },
       h('h2', null, R5.reviewHeading),
       h('p', { class: 'rs-review-text', id: 'rs-review-text' }, rv.sentences.join('')),
+      rv.event ? renderEventReview(rv.event) : null,
       state.designCl ? renderDesignReview(rv) : null,
-      h('div', { class: 'rs-hint' + (r.success ? ' ok' : ''), id: 'rs-hint' }, h('b', null, rv.hintLabel), h('p', null, rv.hint)),
+      h('div', { class: 'rs-hint' + (r.success ? ' ok' : ''), id: 'rs-hint' }, h('b', null, rv.hintLabel), h('p', null, rv.hint),
+        rv.hintAuto ? h('button', { class: 'btn secondary rs-hint-btn', type: 'button', id: 'rs-to-auto', onclick: resultToAuto }, T.design.review.hintAutoBtn) : null),
       h('div', { class: 'rs-say', id: 'rs-say' }, h('b', null, R5.sayHeading), h('p', null, '「' + rv.say + '」')),
-      h('p', { class: 'res-small' }, R5.starRule));
+      foldBox('rs-starrule', R5.starRuleOpen, h('p', { class: 'res-small' }, R5.starRule)));
     // 残りの事業の流れ(タイムライン)
     var tl = h('ol', { class: 'rs-timeline', id: 'rs-timeline' });
     R5.timeline.forEach(function (it, i) {
@@ -2451,7 +2595,8 @@
         h('div', null, h('b', null, rich(it.label, ih)), h('span', { class: 'rs-tl-text' }, it.text), ih)));
     });
     var timeline = h('section', { class: 'genpo-card', id: 'rs-timeline-card' },
-      h('h2', null, R5.timelineHeading), h('p', { class: 'lead' }, R5.timelineLead), tl, h('p', { class: 'res-small' }, R5.timelineNote));
+      h('h2', null, R5.timelineHeading),
+      foldBox('rs-timeline-fold', R5.timelineOpen, h('div', null, h('p', { class: 'lead' }, R5.timelineLead), tl, h('p', { class: 'res-small' }, R5.timelineNote))));
     // 学びのまとめ(5 つ)
     var learn = h('ol', { class: 'cmp-learn', id: 'rs-learn' });
     R5.learn.forEach(function (it, i) {
@@ -2460,7 +2605,7 @@
     });
     var learnCard = h('section', { class: 'genpo-card', id: 'rs-learn-card' }, h('h2', null, R5.learnHeading), learn);
     var buttons = h('div', { class: 'cmp-buttons', id: 'rs-buttons' },
-      h('button', { class: 'btn next-btn', type: 'button', id: 'rs-again', onclick: kanchiBack }, R5.again),
+      h('button', { class: 'btn next-btn', type: 'button', id: 'rs-again', onclick: trAgain }, R5.again),
       h('button', { class: 'btn secondary next-btn', type: 'button', id: 'rs-owner', onclick: function () { startMode('owner'); } }, R5.toOwner),
       h('button', { class: 'btn secondary next-btn', type: 'button', id: 'rs-title', onclick: function () { state.mode = null; show('title'); } }, R5.toTitle));
     var body = h('main', { class: 'screen-body result-screen' }, summary, review, timeline, learnCard, buttons, h('p', { class: 'map-note' }, R5.note));

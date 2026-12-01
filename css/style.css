@@ -861,3 +861,26 @@ rect.hotspot:focus-visible { stroke: #1a5fd0; stroke-width: 3; }
 .pz-cl-table thead th:first-child, .pz-cl-table thead th:last-child { white-space: nowrap; }
 .pz-status li[data-close] .pz-st-state { font-size: 16px; white-space: nowrap; }
 .pz-status li[data-close] .pz-st-name { white-space: nowrap; }
+
+/* Sprint 13: 事業途中のできごと(研修モード) */
+.ev-opts { grid-template-columns: 1fr; }
+.ev-opt { min-height: 64px; }
+.ev-card { border-color: #b45f06; background: #fff8ec; }
+.ev-badge { display: inline-block; padding: 2px 10px; border-radius: 999px; background: #b45f06; color: #fff; font-size: 14px; font-weight: bold; }
+.ev-card h2 { margin: 8px 0 6px; }
+.ev-learn { margin: 6px 0 0; font-size: 16px; font-weight: bold; color: #7a4a05; }
+.ev-effect h2 { margin: 0 0 6px; }
+.ev-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 8px 0; line-height: 1.45; }
+.ev-row + .ev-row { border-top: 1px solid var(--line); }
+.ev-label { flex: 0 0 100%; font-size: 16px; font-weight: bold; }
+.ev-value { font-size: 20px; color: #14562f; }
+.ev-row.bad .ev-value { color: var(--danger); }
+.ev-change { font-size: 16px; font-weight: bold; }
+.ev-badge2 { padding: 0 8px; }
+.ev-badge2::before { content: '● '; }
+.ev-badge2.bad { color: #fff; background: var(--danger); border-color: var(--danger); }
+.ev-badge2.bad::before { content: '▼ '; }
+.rs-event { border-color: #b45f06; background: #fff8ec; }
+.fold-btn { width: 100%; min-height: 44px; margin-top: 6px; padding: 6px 10px; font-size: 16px; }
+.fold-body { margin-top: 6px; }
+.rs-hint-btn { width: 100%; min-height: 44px; margin-top: 8px; padding: 6px 10px; font-size: 16px; }
