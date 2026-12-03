@@ -180,11 +180,18 @@
         h('span', { class: 'mode-label' }, m.label),
         h('span', { class: 'mode-sub' }, m.sub));
     }
-    return h('main', { class: 'title-screen' },
-      h('h1', null, T.gameTitle),
-      h('p', { class: 'subtitle' }, T.gameSubtitle),
-      modeBtn('owner'),
-      modeBtn('trainee'));
+    // 背景に町のイラスト(images/title-bg.svg)。文字とボタンは白い半透明の板の上に置いて読みやすくする
+    return h('main', { class: 'title-screen has-bg' },
+      h('div', { class: 'title-card' },
+        // 改行するときは「ひだまり町」「まちづくり体験」の区切りでだけ折り返す
+        h('h1', null, T.gameTitle.split(' ').reduce(function (f, w, i) {
+          if (i) f.appendChild(document.createTextNode(' '));
+          f.appendChild(h('span', { class: 'nowrap' }, w));
+          return f;
+        }, document.createDocumentFragment())),
+        h('p', { class: 'subtitle' }, T.gameSubtitle),
+        modeBtn('owner'),
+        modeBtn('trainee')));
   }
 
   function startMode(mode) {

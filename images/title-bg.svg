@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 860" preserveAspectRatio="xMidYMax slice">
+  <!-- タイトル画面の背景: 区画整理後の明るい町(図形で描いたフラットイラスト。文字は入れない) -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#b9e3ff"/>
+      <stop offset="0.55" stop-color="#e6f5ff"/>
+      <stop offset="1" stop-color="#fff4dc"/>
+    </linearGradient>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d4f0c4"/>
+      <stop offset="1" stop-color="#bfe6ad"/>
+    </linearGradient>
+    <g id="cloud">
+      <ellipse cx="0" cy="0" rx="34" ry="16" fill="#fff"/>
+      <circle cx="-14" cy="-10" r="16" fill="#fff"/>
+      <circle cx="10" cy="-14" r="20" fill="#fff"/>
+    </g>
+    <g id="tree">
+      <rect x="-2.5" y="4" width="5" height="12" rx="2" fill="#a77b55"/>
+      <circle cx="0" cy="0" r="11" fill="#6cc27a"/>
+      <circle cx="-4" cy="-4" r="5" fill="#8fd89a"/>
+    </g>
+  </defs>
+
+  <!-- 空 -->
+  <rect width="400" height="860" fill="url(#sky)"/>
+  <circle cx="330" cy="120" r="56" fill="#ffe08a" opacity="0.35"/>
+  <circle cx="330" cy="120" r="38" fill="#ffd25e"/>
+  <use href="#cloud" transform="translate(80 120) scale(1.1)" opacity="0.95"/>
+  <use href="#cloud" transform="translate(240 210) scale(0.8)" opacity="0.9"/>
+  <use href="#cloud" transform="translate(60 300) scale(0.6)" opacity="0.85"/>
+
+  <!-- 遠くの丘 -->
+  <path d="M0 470 Q70 410 150 450 T300 440 T400 450 V520 H0 Z" fill="#a8dcb0"/>
+  <path d="M0 490 Q90 450 190 480 T400 470 V540 H0 Z" fill="#bde6b4"/>
+
+  <!-- 地面 -->
+  <rect x="0" y="500" width="400" height="360" fill="url(#ground)"/>
+
+  <!-- 道路(整った格子) -->
+  <g fill="#f6f2e8">
+    <rect x="0" y="570" width="400" height="28" rx="4"/>
+    <rect x="0" y="738" width="400" height="28" rx="4"/>
+    <rect x="186" y="500" width="28" height="360" rx="4"/>
+  </g>
+  <g stroke="#ffffff" stroke-width="3" stroke-dasharray="10 9" stroke-linecap="round">
+    <line x1="0" y1="584" x2="180" y2="584"/><line x1="220" y1="584" x2="400" y2="584"/>
+    <line x1="0" y1="752" x2="180" y2="752"/><line x1="220" y1="752" x2="400" y2="752"/>
+    <line x1="200" y1="506" x2="200" y2="564"/><line x1="200" y1="604" x2="200" y2="732"/><line x1="200" y1="772" x2="200" y2="860"/>
+  </g>
+
+  <!-- 公園(池・木・遊ぶ子ども) -->
+  <rect x="226" y="610" width="160" height="116" rx="18" fill="#9fdc8c"/>
+  <ellipse cx="300" cy="668" rx="38" ry="18" fill="#8fd3f4"/>
+  <ellipse cx="292" cy="664" rx="14" ry="5" fill="#bfe9fb"/>
+  <use href="#tree" transform="translate(246 632)"/>
+  <use href="#tree" transform="translate(364 636) scale(1.15)"/>
+  <use href="#tree" transform="translate(360 700)"/>
+  <use href="#tree" transform="translate(250 704) scale(0.9)"/>
+  <g>
+    <circle cx="334" cy="690" r="4" fill="#5b4636"/><rect x="330" y="694" width="8" height="11" rx="4" fill="#ff8fab"/>
+    <circle cx="318" cy="700" r="3.5" fill="#5b4636"/><rect x="314.5" y="703.5" width="7" height="10" rx="3.5" fill="#ffc857"/>
+  </g>
+
+  <!-- 家(カラフルな屋根) -->
+  <g>
+    <g transform="translate(24 516)"><rect x="0" y="18" width="40" height="30" rx="3" fill="#fffaf0"/><polygon points="-4,20 20,0 44,20" fill="#ff8a7a"/><rect x="15" y="32" width="10" height="16" rx="2" fill="#c98f6b"/></g>
+    <g transform="translate(86 520)"><rect x="0" y="16" width="36" height="28" rx="3" fill="#fffaf0"/><polygon points="-4,18 18,0 40,18" fill="#7cc6f2"/><rect x="6" y="24" width="9" height="8" rx="1.5" fill="#bfe9fb"/></g>
+    <g transform="translate(136 514)"><rect x="0" y="18" width="38" height="32" rx="3" fill="#fffaf0"/><polygon points="-4,20 19,0 42,20" fill="#ffc857"/><rect x="22" y="28" width="9" height="8" rx="1.5" fill="#bfe9fb"/></g>
+    <g transform="translate(232 518)"><rect x="0" y="16" width="44" height="32" rx="3" fill="#fffaf0"/><polygon points="-4,18 22,0 48,18" fill="#b79cf2"/><rect x="17" y="32" width="10" height="16" rx="2" fill="#c98f6b"/></g>
+    <g transform="translate(296 514)"><rect x="0" y="18" width="38" height="32" rx="3" fill="#fffaf0"/><polygon points="-4,20 19,0 42,20" fill="#ff8fab"/><rect x="6" y="26" width="9" height="8" rx="1.5" fill="#bfe9fb"/></g>
+    <g transform="translate(348 520)"><rect x="0" y="16" width="36" height="28" rx="3" fill="#fffaf0"/><polygon points="-4,18 18,0 40,18" fill="#6cc27a"/></g>
+
+    <g transform="translate(20 612)"><rect x="0" y="18" width="42" height="34" rx="3" fill="#fffaf0"/><polygon points="-4,20 21,0 46,20" fill="#7cc6f2"/><rect x="16" y="36" width="10" height="16" rx="2" fill="#c98f6b"/></g>
+    <g transform="translate(80 616)"><rect x="0" y="16" width="38" height="30" rx="3" fill="#fffaf0"/><polygon points="-4,18 19,0 42,18" fill="#ff8a7a"/><rect x="22" y="24" width="9" height="8" rx="1.5" fill="#bfe9fb"/></g>
+    <g transform="translate(134 612)"><rect x="0" y="18" width="38" height="34" rx="3" fill="#fffaf0"/><polygon points="-4,20 19,0 42,20" fill="#b79cf2"/><rect x="6" y="28" width="9" height="8" rx="1.5" fill="#bfe9fb"/></g>
+    <g transform="translate(22 680)"><rect x="0" y="16" width="40" height="30" rx="3" fill="#fffaf0"/><polygon points="-4,18 20,0 44,18" fill="#ffc857"/></g>
+    <g transform="translate(84 682)"><rect x="0" y="16" width="36" height="28" rx="3" fill="#fffaf0"/><polygon points="-4,18 18,0 40,18" fill="#ff8fab"/><rect x="13" y="30" width="10" height="14" rx="2" fill="#c98f6b"/></g>
+    <g transform="translate(134 680)"><rect x="0" y="16" width="40" height="30" rx="3" fill="#fffaf0"/><polygon points="-4,18 20,0 44,18" fill="#6cc27a"/></g>
+
+    <g transform="translate(24 778)"><rect x="0" y="18" width="42" height="34" rx="3" fill="#fffaf0"/><polygon points="-4,20 21,0 46,20" fill="#ff8fab"/><rect x="16" y="36" width="10" height="16" rx="2" fill="#c98f6b"/></g>
+    <g transform="translate(88 782)"><rect x="0" y="16" width="38" height="30" rx="3" fill="#fffaf0"/><polygon points="-4,18 19,0 42,18" fill="#ffc857"/></g>
+    <g transform="translate(138 778)"><rect x="0" y="18" width="38" height="34" rx="3" fill="#fffaf0"/><polygon points="-4,20 19,0 42,20" fill="#7cc6f2"/><rect x="22" y="28" width="9" height="8" rx="1.5" fill="#bfe9fb"/></g>
+    <g transform="translate(234 780)"><rect x="0" y="16" width="42" height="32" rx="3" fill="#fffaf0"/><polygon points="-4,18 21,0 46,18" fill="#ff8a7a"/><rect x="16" y="32" width="10" height="16" rx="2" fill="#c98f6b"/></g>
+    <g transform="translate(296 778)"><rect x="0" y="18" width="38" height="32" rx="3" fill="#fffaf0"/><polygon points="-4,20 19,0 42,20" fill="#b79cf2"/></g>
+    <g transform="translate(348 782)"><rect x="0" y="16" width="36" height="28" rx="3" fill="#fffaf0"/><polygon points="-4,18 18,0 40,18" fill="#ffc857"/></g>
+  </g>
+
+  <!-- 街路樹 -->
+  <use href="#tree" transform="translate(178 558) scale(0.7)"/>
+  <use href="#tree" transform="translate(222 558) scale(0.7)"/>
+  <use href="#tree" transform="translate(178 726) scale(0.7)"/>
+  <use href="#tree" transform="translate(222 726) scale(0.7)"/>
+
+  <!-- 歩く人 -->
+  <g>
+    <circle cx="60" cy="577" r="4" fill="#5b4636"/><rect x="56" y="581" width="8" height="12" rx="4" fill="#7cc6f2"/>
+    <circle cx="140" cy="745" r="4" fill="#5b4636"/><rect x="136" y="749" width="8" height="12" rx="4" fill="#ff8a7a"/>
+    <circle cx="200" cy="660" r="4" fill="#5b4636"/><rect x="196" y="664" width="8" height="12" rx="4" fill="#b79cf2"/>
+    <circle cx="300" cy="577" r="4" fill="#5b4636"/><rect x="296" y="581" width="8" height="12" rx="4" fill="#6cc27a"/>
+  </g>
+</svg>
