@@ -96,6 +96,7 @@
     clear(host);
   }
   function showHint(host, terms, fromHint, userTap) {
+    if (userTap) host.classList.remove('hint-wait'); // 文章の表示途中でも、用語を押したときはすぐに説明を見せる
     if (fromHint && host._cur) (host._hist = host._hist || []).push(host._cur);
     else host._hist = [];
     host._cur = terms;
@@ -256,7 +257,7 @@
     closeOverlays();
     clear(root);
     root.appendChild(h('div', { id: 'overlay-layer' }));
-    stopGenpo(); stopPuzzle(); stopKouji();
+    stopGenpo(); stopPuzzle(); stopKouji(); stopTyping();
     var el = screen === 'title' ? renderTitle() : screen === 'notice' ? renderNotice() : screen === 'kanchi' ? renderKanchi() : screen === 'evsel' ? renderEvSel() : screen === 'event' ? renderEvent() : screen === 'result' ? renderTrResult() : screen === 'briefing' ? renderBriefing() : screen === 'genpo' ? renderGenpo() : screen === 'puzzle' ? renderPuzzle() : screen === 'kouji' ? renderKouji() : screen === 'seisan' ? renderSeisan() : screen === 'finish' ? renderFinish() : screen === 'plan' ? renderPlan() : screen === 'reserve' ? renderReserve() : renderMap();
     root.insertBefore(el, root.firstChild);
     window.scrollTo(0, 0);
@@ -307,7 +308,7 @@
     state.events = null; state.event = null;
     usePZ(K.puzzle);
     state.selectedId = null;
-    state.briefing = { asked: {}, open: null };
+    state.briefing = { asked: {}, open: null, typed: null };
     state.found = {}; state.skipped = false; state.hintOn = false; state.justCompleted = false; state.seen = {};
     show(mode === 'trainee' ? 'evsel' : 'notice'); // 研修モードは、はじめに「できごとあり/なし」を選ぶ
   }
@@ -396,10 +397,45 @@
     var top = wrap.getBoundingClientRect().top + window.pageYOffset - (hd ? hd.getBoundingClientRect().height : 0) - 8;
     window.scrollTo(0, Math.max(0, top));
   }
+  // ---------- 語りの文章のタイプ表示(一文字ずつ出す) ----------
+  // 文字は最初から全部置いておき(透明)、1 文字ずつ見えるようにする。枠の高さが途中で変わらず、読み上げには全文が伝わる。
+  // 用語ヒント(host)は、全文が出てから見せる。表示の途中でタップすると、すぐに全文を出す。
+  var TYPE_MS = 40, typeTimers = [];
+  function stopTyping() { while (typeTimers.length) clearInterval(typeTimers.pop()); }
+  function typingNow(el) { return !!(el && el._type && !el._type.done); }
+  function typeIn(el, host) {
+    if (!el || reduceMotion()) return null;
+    var chars = [], w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), list = [], n;
+    while ((n = w.nextNode())) list.push(n);
+    list.forEach(function (tn) {
+      var f = document.createDocumentFragment();
+      Array.prototype.forEach.call(tn.data, function (c) { var sp = document.createElement('span'); sp.className = 'tc'; sp.textContent = c; chars.push(sp); f.appendChild(sp); });
+      tn.parentNode.replaceChild(f, tn);
+    });
+    if (!chars.length) return null;
+    if (host) host.classList.add('hint-wait');
+    var i = 0, job = { done: false };
+    var timer = setInterval(function () { if (i < chars.length) chars[i++].classList.add('on'); else job.finish(); }, TYPE_MS);
+    typeTimers.push(timer);
+    job.finish = function () {
+      if (job.done) return;
+      job.done = true;
+      clearInterval(timer);
+      chars.forEach(function (c) { c.classList.add('on'); });
+      if (host) host.classList.remove('hint-wait');
+    };
+    el._type = job;
+    el.classList.add('typed');
+    return job;
+  }
+
   function renderDialog(host, cfg) {
     var lines = cfg.lines, idx = cfg.get();
     var more = idx < lines.length - 1;
+    var dtext = h('span', { class: 'dialog-text' }, rich(lines[idx], host, { auto: true }));
+    typeIn(dtext, host);
     function advance() {
+      if (typingNow(dtext)) { dtext._type.finish(); return; } // 表示の途中なら、まず全文を出す
       if (cfg.get() < lines.length - 1) {
         cfg.set(cfg.get() + 1);
         var old = $('dialog');
@@ -413,9 +449,9 @@
       class: 'dialog' + (more ? ' more' : ''), id: 'dialog',
       onclick: function (e) { if (!(e.target.closest && e.target.closest('.term'))) advance(); },
     },
-      h('span', { class: 'dialog-text' }, rich(lines[idx], host, { auto: true })),
+      dtext,
       more ? h('button', { class: 'dialog-more', type: 'button', onclick: function (e) { e.stopPropagation(); advance(); } }, T.dialogMore + ' ▼')
-        : cfg.lastAction && !(cfg.hideLast && cfg.hideLast()) ? h('button', { class: 'dialog-more', type: 'button', id: 'dialog-map', onclick: function (e) { e.stopPropagation(); cfg.lastAction(); } }, cfg.lastLabel + ' ▼') : null);
+        : cfg.lastAction && !(cfg.hideLast && cfg.hideLast()) ? h('button', { class: 'dialog-more', type: 'button', id: 'dialog-map', onclick: function (e) { e.stopPropagation(); if (typingNow(dtext)) dtext._type.finish(); cfg.lastAction(); } }, cfg.lastLabel + ' ▼') : null);
   }
 
   // ---------- 課題発見(ステップ①) ----------
@@ -497,7 +533,7 @@
       renderProgress());
     var list = h('ul', { class: 'bf-list', id: 'bf-list' });
     var body = h('main', { class: 'screen-body briefing-screen' },
-      h('div', { class: 'dialog bf-intro', id: 'bf-intro' }, h('span', { class: 'dialog-text' }, B.intro)),
+      (function () { var t = h('span', { class: 'dialog-text' }, B.intro); typeIn(t); return h('div', { class: 'dialog bf-intro', id: 'bf-intro', onclick: function () { if (typingNow(t)) t._type.finish(); } }, t); })(),
       h('section', { class: 'genpo-card', id: 'bf-card' },
         h('h2', null, B.listHeading),
         h('p', { class: 'bf-count', id: 'bf-count', 'aria-live': 'polite' }),
@@ -524,9 +560,11 @@
           asked ? h('span', { class: 'bf-asked' }, B.asked) : null));
       if (open) {
         var host = hintHost();
-        li.appendChild(h('div', { class: 'bf-a', 'data-a': q.id },
+        var at = h('p', { class: 'bf-a-text' }, rich(q.a, host));
+        if (state.briefing.typed !== q.id) { typeIn(at, host); state.briefing.typed = q.id; } // 開いたときだけ一文字ずつ(ほかの操作で描き直しても、もう一度は流さない)
+        li.appendChild(h('div', { class: 'bf-a', 'data-a': q.id, onclick: function (e) { if (typingNow(at) && !(e.target.closest && e.target.closest('.term'))) at._type.finish(); } },
           h('b', { class: 'bf-a-label' }, B.answerLabel),
-          h('p', { class: 'bf-a-text' }, rich(q.a, host)),
+          at,
           host));
       }
       list.appendChild(li);
@@ -1787,7 +1825,7 @@
     clear(card);
     card.appendChild(h('section', { class: 'result-card kj-scene', id: 'kj-scene', 'data-scene': sc },
       h('h2', { id: 'kj-scene-heading' }, h('span', { class: 'kj-scene-no', id: 'kj-scene-no' }, Kt.sceneLabel.replace('{n}', sc + 1)), h('span', { id: 'kj-scene-title' }, sceneData.title)),
-      h('p', { class: 'kj-text', id: 'kj-text' }, rich(sceneData.text, host, { auto: true })),
+      (function () { var kt = h('p', { class: 'kj-text', id: 'kj-text', onclick: function (e) { if (typingNow(kt) && !(e.target.closest && e.target.closest('.term'))) kt._type.finish(); } }, rich(sceneData.text, host, { auto: true })); typeIn(kt, host); return kt; })(),
       h('div', { class: 'row kj-actions' },
         h('button', { class: 'btn secondary', type: 'button', id: 'kj-tomap', onclick: koujiToMap }, Kt.toMap),
         h('button', { class: 'btn', type: 'button', id: 'kj-next', onclick: koujiNext }, Kt.next)),
@@ -2483,7 +2521,7 @@
       h('section', { class: 'genpo-card ev-card', id: 'ev-card', 'data-event': state.event.id },
         h('span', { class: 'ev-badge' }, '⚠ ' + E.badge),
         h('h2', { id: 'ev-title' }, def.title),
-        h('p', { class: 'lead', id: 'ev-text' }, def.text),
+        (function () { var et = h('p', { class: 'lead', id: 'ev-text', onclick: function () { if (typingNow(et)) et._type.finish(); } }, def.text); typeIn(et); return et; })(),
         h('p', { class: 'ev-learn', id: 'ev-learn' }, def.learn)),
       h('p', { class: 'plan-current' }, fill(T.reserve.planLine, planNames())),
       h('section', { class: 'genpo-card', id: 'ev-choose' }, h('h2', null, E.chooseHeading), opts),
