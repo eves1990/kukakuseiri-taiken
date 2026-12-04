@@ -144,6 +144,106 @@
     hosts.forEach(function (host, i) { if (terms[i].length) showHint(host, terms[i], false); });
   }
 
+  // ---------- PC 表示(横幅 1024px 以上は、左=地図・盤 / 右=説明・操作 の 2 列) ----------
+  // スマホ(1023px 以下)では何もしない(部品の並びも、そのまま)。PC のときだけ、画面を作ったあとで部品を左右の列に移す
+  var PC_MQ = window.matchMedia ? window.matchMedia('(min-width: 1024px)') : null;
+  function pcMode() { return !!(PC_MQ && PC_MQ.matches); }
+  var PZ_LEFT = ['#pz-svg', '#pz-stuck', '.pz-actions', '#pz-msg']; // 盤と、そのすぐ下の操作ボタン・案内
+  var PC_LEFT = { // 左列に置く部品(地図・盤の SVG は、その枠ごと移す)。ないときは 1 列
+    map: ['#town-map'], genpo: ['#genpo-map'], puzzle: PZ_LEFT, kanchi: ['#kanchi-svg'].concat(PZ_LEFT), kouji: ['#kj-svg'],
+    finish: ['#cmp-map'], plan: ['#plan-map'], reserve: ['#res-select', '#cons-card'], result: ['#rs-summary'],
+  };
+  var PC_INFO = { reserve: true, result: true }; // 地図・盤のない、情報の多い画面(左は要点・操作だけなので、左列を細めにする)
+  var pcRO = null, pcTimer = null;
+  function pcNode(sel, scope) {
+    var n = scope.querySelector(sel);
+    if (n && n.namespaceURI === SVGNS) n = (n.closest && n.closest('.map-wrap')) || n;
+    return n;
+  }
+  function pcArrange(el) {
+    if (!pcMode() || !el.classList.contains('game-screen')) return;
+    var body = el.querySelector('.screen-body');
+    if (!body) return;
+    var nodes = (PC_LEFT[state.screen] || []).map(function (q) { return pcNode(q, body); }).filter(Boolean);
+    if (!nodes.length) { el.classList.add('pc-one'); return; } // 地図・盤のない画面は、読みやすい幅の 1 列
+    var first = body.firstElementChild, leftFirst = !!first && (first === nodes[0] || first.contains(nodes[0]));
+    var L = h('div', { class: 'pc-left' }), R = h('div', { class: 'pc-right' });
+    nodes.forEach(function (n) { L.appendChild(n); });
+    while (body.firstChild) R.appendChild(body.firstChild);
+    // 読み上げの順(部品の並び)は、できるだけスマホと同じにする(先に出てくるほうの列を先に置く。見た目の左右は CSS で決める)
+    body.appendChild(leftFirst ? L : R); body.appendChild(leftFirst ? R : L);
+    el.classList.add('pc-split');
+    if (PC_INFO[state.screen]) el.classList.add('pc-info');
+    var bar = $('res-bar'); // 研修モードの収支・賛成人数の要約は、右列の先頭に固定する
+    if (bar) R.insertBefore(bar, R.firstChild);
+    if (L.querySelector('#pz-svg')) { // 盤の画面: 詰みの案内・操作ボタン・案内メッセージを 1 つの枠(高さ固定)にまとめる
+      el.classList.add('pc-board');
+      var ctrl = h('div', { class: 'pc-ctrl', id: 'pc-ctrl' });
+      ['#pz-stuck', '.pz-actions', '#pz-msg'].forEach(function (q) { var n = L.querySelector(q); if (n) ctrl.appendChild(n); });
+      L.appendChild(ctrl);
+    }
+    if (window.ResizeObserver) {
+      if (!pcRO) pcRO = new ResizeObserver(pcLater);
+      pcRO.disconnect(); pcRO.observe(L);
+    }
+  }
+  // 左列の中身が作り直されたとき(事業計画のプレビューなど)、新しい部品を左列に移す
+  function pcPlace() {
+    var L = document.querySelector('.pc-left');
+    if (!L) return;
+    (PC_LEFT[state.screen] || []).forEach(function (q) { var n = pcNode(q, L.parentNode); if (n && !L.contains(n)) L.appendChild(n); });
+  }
+  // 左列の高さが変わったら(案内の文の行数など)、盤の大きさを計算し直す。ドラッグ中は盤を動かさない
+  function pcLater() {
+    if (pcTimer) return;
+    pcTimer = setTimeout(function () { pcTimer = null; if (pz.drag) { pcLater(); return; } updateMapScale(); }, 60);
+  }
+  // 盤・地図を「画面の高さ − 進行表示 − 余白」に収まる大きさにする(縦横比はそのまま。幅は左列まで)
+  function pcFit() {
+    var L = document.querySelector('.pc-left'), hd = document.querySelector('.game-screen > .header');
+    if (!pcMode()) return;
+    var head = hd ? hd.getBoundingClientRect().height : 0;
+    document.documentElement.style.setProperty('--pc-head', head + 'px');
+    if (!L || pz.drag) return;
+    if (pcFitBoard(L, head)) return;
+    var svgs = L.querySelectorAll('svg.map-svg'), tallest = 0, i;
+    if (!svgs.length) return;
+    for (i = 0; i < svgs.length; i++) tallest = Math.max(tallest, svgs[i].getBoundingClientRect().height);
+    var avail = window.innerHeight - head - 24 - (L.getBoundingClientRect().height - tallest);
+    for (i = 0; i < svgs.length; i++) {
+      var sv = svgs[i], vb = sv.viewBox.baseVal, box = (sv.closest('.map-wrap') || sv).parentNode, cs = window.getComputedStyle(box);
+      var maxW = box.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 2;
+      if (cs.display === 'flex' && cs.flexDirection === 'row') { // 凡例を地図の横に並べているとき(できあがり)は、その幅を除く
+        for (var ci = 0; ci < box.children.length; ci++) if (!box.children[ci].contains(sv)) maxW -= box.children[ci].getBoundingClientRect().width + (parseFloat(cs.columnGap) || 0);
+      }
+      var w = Math.floor(Math.max(200, Math.min(maxW, avail * vb.width / vb.height)));
+      if (sv.style.width !== w + 'px') sv.style.width = w + 'px';
+    }
+  }
+  // 盤の画面: 盤の大きさは「画面の大きさ」だけで決める(案内の文の行数などで変わらない)。
+  // 操作の枠(高さ固定)を盤の下に置くと盤が小さくなりすぎる低い画面では、操作の枠を右列の先頭(固定)に移す
+  var PC_CTRL_H = 48 + 8 + 93 + 10; // 操作ボタン + すき間 + 案内メッセージ(3 行分・固定) + 盤との間
+  function pcFitBoard(L, head) {
+    var sv = L.querySelector('#pz-svg'), ctrl = $('pc-ctrl');
+    if (!sv || !ctrl) return false;
+    var vb = sv.viewBox.baseVal, lw = L.clientWidth - 2, avail = window.innerHeight - head - 24 - 2;
+    var sW = lw / vb.width, sBelow = Math.min(sW, (avail - PC_CTRL_H) / vb.height), sRight = Math.min(sW, avail / vb.height);
+    var below = sBelow >= Math.min(sRight, 1.1) - 0.001; // 下に置いても盤が十分大きい(または右に移しても変わらない)なら、盤のすぐ下
+    var R = document.querySelector('.pc-right');
+    if (below && ctrl.parentNode !== L) { L.appendChild(ctrl); ctrl.classList.remove('pc-ctrl-r'); }
+    if (!below && R && ctrl.parentNode !== R) { R.insertBefore(ctrl, R.firstChild); ctrl.classList.add('pc-ctrl-r'); }
+    var w = Math.floor(vb.width * (below ? sBelow : sRight));
+    if (sv.style.width !== w + 'px') sv.style.width = w + 'px';
+    return true;
+  }
+  var seisanPrev = null; // 清算金の画面で、前に見せた結果(PC ⇔ スマホの切り替えで画面を作り直しても、比較の表示を残す)
+  function pcSwitch() { // PC ⇔ スマホの境目をまたいだら、いまの画面をその幅用に作り直す(進み具合は state に残っている)
+    if (pz.drag || state.screen === 'title') return;
+    if (state.screen === 'seisan') state.settleSeen = seisanPrev;
+    show(state.screen);
+  }
+  if (PC_MQ) { if (PC_MQ.addEventListener) PC_MQ.addEventListener('change', pcSwitch); else if (PC_MQ.addListener) PC_MQ.addListener(pcSwitch); }
+
   // ---------- 画面切り替え ----------
   function closeOverlays() {
     var layer = document.getElementById('overlay-layer');
@@ -165,6 +265,7 @@
     if (screen === 'plan') refreshPlan();
     if (screen === 'reserve') refreshReserve();
     if (screen === 'event') refreshEvent();
+    pcArrange(el); // PC のときだけ、左右 2 列に並べ替える
     updateMapScale();
     flushAuto();
     if (screen === 'genpo') startGenpo();
@@ -289,6 +390,7 @@
     };
   }
   function scrollMapIntoView() {
+    if (pcMode()) return; // PC: 地図は左列に見えたままなので、動かさない
     var wrap = document.querySelector('.map-wrap'), hd = document.querySelector('.header');
     if (!wrap) return;
     var top = wrap.getBoundingClientRect().top + window.pageYOffset - (hd ? hd.getBoundingClientRect().height : 0) - 8;
@@ -761,8 +863,22 @@
     G.TRAY_TOP = G.BB + 14; G.SLOT_TOP = G.TRAY_TOP + 26;
     G.ROW_H = SLOT_W + 50; G.NROWS = Math.ceil(PZ.pieces.length / SLOT_PER_ROW);
     G.H = G.SLOT_TOP + (G.NROWS - 1) * G.ROW_H + SLOT_W + 62;
+    G.W = 360; G.X0V = 0; G.SW = SLOT_W; G.TX0 = SLOT_X0; G.PER = SLOT_PER_ROW; G.side = false;
+    if (pcMode()) { // PC: 置き場(トレイ)を盤の右に置く(盤を縦に長くしないため。盤を大きく見せられる)
+      G.side = true; G.SW = 76; G.ROW_H = G.SW + 50; // 置き場の枠は少し小さく(いちばん大きいピースも入る)
+      G.TX0 = G.BR + 16; G.TRAY_TOP = PZ.y0 - 4; G.SLOT_TOP = G.TRAY_TOP + 26;
+      G.X0V = PZ.x0 - 10; // 盤の左の余白を詰める(見える範囲の左端)
+      // 置き場の列数: ふつうは 3 段まで。ピースが多く、画面が横に狭いときは 4 段にして横幅を詰める(盤が大きく見えるほうを選ぶ)
+      var n = PZ.pieces.length, best = -1;
+      [Math.max(2, Math.ceil(n / 3)), Math.max(2, Math.ceil(n / 4))].forEach(function (per) {
+        var rows = Math.ceil(n / per), hh = Math.max(G.BB + PZ.y0, G.SLOT_TOP + (rows - 1) * G.ROW_H + G.SW + 46), ww = G.TX0 + per * G.SW + 4 - G.X0V;
+        var lw = (Math.min(window.innerWidth, 1440) - 72) * 0.62 - 2, av = window.innerHeight - 65 - 26; // 左列の幅・高さの見積もり(pcFitBoard と同じ考え方)
+        var sc = Math.max(Math.min(lw / ww, (av - PC_CTRL_H) / hh), Math.min(lw / ww, av / hh, 1.1));
+        if (sc > best + 0.02) { best = sc; G.PER = per; G.NROWS = rows; G.H = hh; G.W = ww; }
+      });
+    }
   }
-  function slotXY(i) { return { x: SLOT_X0 + (i % SLOT_PER_ROW) * SLOT_W, y: G.SLOT_TOP + Math.floor(i / SLOT_PER_ROW) * G.ROW_H }; }
+  function slotXY(i) { return { x: G.TX0 + (i % G.PER) * G.SW, y: G.SLOT_TOP + Math.floor(i / G.PER) * G.ROW_H }; }
   function usePZ(o) { PZ = o; pzGeo(); }
   function PX() { return PZ.adv ? T.designPz : T.puzzle; } // いまのパズルの文言
   pzGeo();
@@ -850,6 +966,7 @@
   }
 
   function renderPuzzle() {
+    if (pcMode()) state.puzzleShown = true; // PC: 盤は最初から左列に見せる(セリフは右列で読める)ので「パズルをはじめる」は出さない
     var P = PX(), last = P.intro.length - 1;
     var host = hintHost('puzzle-hint');
     var cfg = {
@@ -907,12 +1024,13 @@
 
   // 盤・トレイ・元の土地の輪郭などを描く(ピースの位置は initPuzzleView で決める)
   function renderPuzzleSvg() {
+    pzGeo(); // スマホ / PC で置き場の位置が違う(PC は盤の右)
     var P = PX(), c0 = PZ.x0, r0 = PZ.y0, C = PZ.cell;
-    var svg = s('svg', { class: 'map-svg pz-svg', id: 'pz-svg', viewBox: '0 0 360 ' + G.H, role: 'group', 'aria-label': P.mapLabel });
+    var svg = s('svg', { class: 'map-svg pz-svg', id: 'pz-svg', viewBox: G.X0V + ' 0 ' + G.W + ' ' + G.H, role: 'group', 'aria-label': P.mapLabel });
     svg.appendChild(s('defs', null,
       s('pattern', { id: 'pz-res-pat', width: 8, height: 8, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' },
         s('rect', { width: 8, height: 8, fill: '#e5d6f3' }), s('line', { x1: 0, y1: 0, x2: 0, y2: 8, stroke: '#7b3fa0', 'stroke-width': 2.5 }))));
-    svg.appendChild(s('rect', { x: 0, y: 0, width: 360, height: G.H, fill: '#faf8f0' }));
+    svg.appendChild(s('rect', { x: G.X0V, y: 0, width: G.W, height: G.H, fill: '#faf8f0' }));
     var board = s('g', { id: 'pz-board' });
     svg.appendChild(board);
     function cellRect(c, r, w, hh, attrs) {
@@ -953,13 +1071,13 @@
     board.appendChild(s('rect', { class: 'pz-frame', x: c0, y: r0, width: PZ.cols * C, height: PZ.rows * C }));
 
     // トレイ(置く土地の置き場)
-    svg.appendChild(s('text', { class: 'pz-tray-caption', x: SLOT_X0, y: G.TRAY_TOP + 14 }, P.trayCaption));
+    svg.appendChild(s('text', { class: 'pz-tray-caption', x: G.TX0, y: G.TRAY_TOP + 14 }, P.trayCaption));
     PZ.pieces.forEach(function (p, i) {
       var sp = slotXY(i), x = sp.x;
       svg.appendChild(s('g', { class: 'pz-slot' + (p.you ? ' you' : ''), id: 'pz-slot-' + p.id },
-        s('rect', { class: 'pz-slot-box', x: x + 2, y: sp.y, width: SLOT_W - 4, height: SLOT_W, rx: 8 }),
-        s('text', { class: 'pz-slot-name', x: x + SLOT_W / 2, y: sp.y + SLOT_W + 18 }, (p.you ? P.youMark : '') + p.owner),
-        s('text', { class: 'pz-slot-area', x: x + SLOT_W / 2, y: sp.y + SLOT_W + 40 }, PZ.adv && !p.reserve ? T.design.wishShort[PZ.wishOf(p.id).kind] : p.area + '㎡')));
+        s('rect', { class: 'pz-slot-box', x: x + 2, y: sp.y, width: G.SW - 4, height: G.SW, rx: 8 }),
+        s('text', { class: 'pz-slot-name', x: x + G.SW / 2, y: sp.y + G.SW + 18 }, (p.you ? P.youMark : '') + p.owner),
+        s('text', { class: 'pz-slot-area', x: x + G.SW / 2, y: sp.y + G.SW + 40 }, PZ.adv && !p.reserve ? T.design.wishShort[PZ.wishOf(p.id).kind] : p.area + '㎡')));
     });
 
     if (PZ.adv) svg.appendChild(s('g', { id: 'pz-links' })); // 元の土地の中心 → 置いた場所の線
@@ -1061,12 +1179,12 @@
     else if (placed) { x = PZ.x0 + placed.c * C; y = PZ.y0 + placed.r * C; }
     else {
       var sp = slotXY(PZ.pieces.indexOf(p));
-      x = sp.x + SLOT_W / 2 - W / 2; y = sp.y + SLOT_W / 2 - H / 2;
+      x = sp.x + G.SW / 2 - W / 2; y = sp.y + G.SW / 2 - H / 2;
     }
     var shape = el.querySelector('.pz-shape'), hit = el.querySelector('.pz-hit');
     shape.setAttribute('width', W); shape.setAttribute('height', H);
     if (full) { hit.setAttribute('x', 0); hit.setAttribute('y', 0); hit.setAttribute('width', W); hit.setAttribute('height', H); }
-    else { hit.setAttribute('x', (W - SLOT_W) / 2); hit.setAttribute('y', (H - SLOT_W) / 2); hit.setAttribute('width', SLOT_W); hit.setAttribute('height', SLOT_W); }
+    else { hit.setAttribute('x', (W - G.SW) / 2); hit.setAttribute('y', (H - G.SW) / 2); hit.setAttribute('width', G.SW); hit.setAttribute('height', G.SW); }
     var nm = el.querySelector('.pz-name'), ar = el.querySelector('.pz-area');
     nm.style.display = ar.style.display = full ? '' : 'none';
     nm.setAttribute('x', W / 2); nm.setAttribute('y', H / 2 - 9 * k);
@@ -1159,7 +1277,7 @@
     d.target = null;
     var gh = $('pz-ghost');
     clear(gh);
-    if (y + H / 2 > G.BB + 4) { pzLayout(p, { x: x, y: y, dm: dm }); d.target = { tray: true }; return; }
+    if (y + H / 2 > G.BB + 4 || (G.side && x + W / 2 > G.BR + 4)) { pzLayout(p, { x: x, y: y, dm: dm }); d.target = { tray: true }; return; } // PC は置き場が盤の右
     if (x + W <= PZ.x0 || x >= G.BR || y + H <= PZ.y0 || y >= G.BB) { pzLayout(p, { x: x, y: y, dm: dm }); return; }
     var c = Math.round((x - PZ.x0) / C), r = Math.round((y - PZ.y0) / C);
     if (PZ.adv) { // 置く場所で、ピースの大きさ(2 段階)が変わる。指の位置を中心に描き直す
@@ -1688,6 +1806,7 @@
     setTimeout(function () { if (state.screen === 'kouji' && state.scene === 1) koujiLayout(!reduceMotion()); }, 400);
   }
   function koujiToMap() {
+    if (pcMode()) return; // PC: 地図は左列に見えたまま
     var wrap = document.querySelector('.kj-wrap');
     if (wrap) window.scrollTo(0, Math.max(0, wrap.getBoundingClientRect().top + window.pageYOffset - 8));
   }
@@ -1720,6 +1839,7 @@
     var line = st.dir === 'pay' ? S.payLine : st.dir === 'receive' ? S.receiveLine : S.noneLine;
     line = line.replace('{d}', yen(st.amount)).replace('{r}', yen(st.rightValue));
     var prev = state.settleSeen;
+    seisanPrev = prev;
     state.settleSeen = { dir: st.dir, amount: st.amount };
     var changed = prev && (prev.dir !== st.dir || prev.amount !== st.amount);
     function row(label, sub, val, id, cls) {
@@ -1974,6 +2094,7 @@
     var pv = $('plan-preview');
     if (pv) {
       clear(pv);
+      var pcl = document.querySelector('.pc-left'); if (pcl) clear(pcl); // PC: 左列に移したプレビューの地図も作り直す
       var lay = PL.layout(pl.road, pl.park), vr = PL.verify(lay), sm0 = D.summary(), C = P.checks;
       var chip = function (key, b, a) { return h('li', { 'data-check': key }, C[key].label, h('b', null, fill(C[key].fmt, { b: b, a: a }))); };
       var sw = function (cls) { return h('span', { class: 'sw ' + cls }); };
@@ -1991,6 +2112,7 @@
         chip('park', sm0.parks, vr.parks),
         chip('minRoad', Math.min.apply(null, D.roads.map(function (x) { return x.width; })), vr.minRoad)));
       pv.appendChild(h('p', { class: 'map-model-note' }, P.checkNote));
+      pcPlace();
     }
     updateMapScale();
   }
@@ -2173,6 +2295,7 @@
     state.consent.selected = state.consent.selected === id ? null : id;
     refreshConsent();
     var d = $('cons-detail');
+    if (d && state.consent.selected && pcMode()) { if (d.scrollIntoView) d.scrollIntoView({ block: 'nearest' }); return; } // PC: 左列の中で見える位置へ
     if (d && state.consent.selected) {
       var r = d.getBoundingClientRect();
       if (r.bottom > window.innerHeight - 110) window.scrollBy(0, r.bottom - window.innerHeight + 120); // 下の固定表示にかくれないように
@@ -2998,6 +3121,7 @@
     // 地図の文字を「画面上で一定の大きさ(px)」にそろえる:SVG は縮小表示されるので、
 // 縮小率の逆数 --k を求め、CSS で font-size: calc(Npx * var(--k)) とする
   function updateMapScale() {
+    pcFit(); // PC: 盤・地図の大きさを先に決めてから、文字の補正を計算する
     var svgs = document.querySelectorAll('.map-svg');
     for (var si = 0; si < svgs.length; si++) scaleOneMap(svgs[si]);
     placePieces();
@@ -3008,7 +3132,7 @@
   function scaleOneMap(svg) {
     var w = svg.getBoundingClientRect().width;
     if (!w) return;
-    var k = D.viewBox[2] / w;
+    var k = ((svg.viewBox && svg.viewBox.baseVal && svg.viewBox.baseVal.width) || D.viewBox[2]) / w; // 盤の横幅(PC の換地パズルは置き場が右にあるので広い)
     svg.style.setProperty('--k', String(k));
     // 課題発見の当たり判定・印は、画面上の大きさ(px)で作ってあるので、縮小率の逆数を掛けて置く
     var sc = svg.querySelectorAll('[data-sx]');

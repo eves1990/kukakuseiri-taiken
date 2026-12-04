@@ -1,0 +1,219 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMax slice">
+  <!-- タイトル画面の背景(PC の横長の画面用): 区画整理後の明るい町。title-bg.svg と同じ部品・色で、家と公園を横に増やした構図(文字は入れない) -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#b9e3ff"/>
+      <stop offset="0.55" stop-color="#e6f5ff"/>
+      <stop offset="1" stop-color="#fff4dc"/>
+    </linearGradient>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d4f0c4"/>
+      <stop offset="1" stop-color="#bfe6ad"/>
+    </linearGradient>
+    <g id="cloud">
+      <ellipse cx="0" cy="0" rx="34" ry="16" fill="#fff"/>
+      <circle cx="-14" cy="-10" r="16" fill="#fff"/>
+      <circle cx="10" cy="-14" r="20" fill="#fff"/>
+    </g>
+    <g id="tree">
+      <rect x="-2.5" y="4" width="5" height="12" rx="2" fill="#a77b55"/>
+      <circle cx="0" cy="0" r="11" fill="#6cc27a"/>
+      <circle cx="-4" cy="-4" r="5" fill="#8fd89a"/>
+    </g>
+    <!-- 家(屋根の色は color で変える) -->
+    <g id="house-door"><rect x="0" y="18" width="40" height="30" rx="3" fill="#fffaf0"/><polygon points="-4,20 20,0 44,20" fill="currentColor"/><rect x="15" y="32" width="10" height="16" rx="2" fill="#c98f6b"/></g>
+    <g id="house-winl"><rect x="0" y="16" width="38" height="30" rx="3" fill="#fffaf0"/><polygon points="-4,18 19,0 42,18" fill="currentColor"/><rect x="6" y="24" width="9" height="8" rx="1.5" fill="#bfe9fb"/></g>
+    <g id="house-winr"><rect x="0" y="18" width="38" height="32" rx="3" fill="#fffaf0"/><polygon points="-4,20 19,0 42,20" fill="currentColor"/><rect x="22" y="28" width="9" height="8" rx="1.5" fill="#bfe9fb"/></g>
+    <g id="house-plain"><rect x="0" y="16" width="36" height="28" rx="3" fill="#fffaf0"/><polygon points="-4,18 18,0 40,18" fill="currentColor"/></g>
+  </defs>
+
+  <!-- 空 -->
+  <rect width="1600" height="900" fill="url(#sky)"/>
+  <circle cx="1400" cy="130" r="64" fill="#ffe08a" opacity="0.35"/>
+  <circle cx="1400" cy="130" r="44" fill="#ffd25e"/>
+  <use href="#cloud" transform="translate(150 130) scale(1.2)" opacity="0.95"/>
+  <use href="#cloud" transform="translate(420 240) scale(0.8)" opacity="0.9"/>
+  <use href="#cloud" transform="translate(260 340) scale(0.6)" opacity="0.85"/>
+  <use href="#cloud" transform="translate(1160 220) scale(0.9)" opacity="0.9"/>
+  <use href="#cloud" transform="translate(1500 330) scale(0.65)" opacity="0.85"/>
+  <use href="#cloud" transform="translate(820 110) scale(0.7)" opacity="0.8"/>
+
+  <!-- 遠くの丘 -->
+  <path d="M0 470 Q140 405 300 450 T600 440 T900 450 T1200 438 T1600 452 V530 H0 Z" fill="#a8dcb0"/>
+  <path d="M0 492 Q180 448 380 480 T780 470 T1180 478 T1600 468 V545 H0 Z" fill="#bde6b4"/>
+
+  <!-- 地面 -->
+  <rect x="0" y="500" width="1600" height="400" fill="url(#ground)"/>
+
+  <!-- 道路(整った格子) -->
+  <g fill="#f6f2e8">
+    <rect x="0" y="570" width="1600" height="28" rx="4"/>
+    <rect x="0" y="738" width="1600" height="28" rx="4"/>
+    <rect x="386" y="500" width="28" height="400" rx="4"/>
+    <rect x="786" y="500" width="28" height="400" rx="4"/>
+    <rect x="1186" y="500" width="28" height="400" rx="4"/>
+  </g>
+  <g stroke="#ffffff" stroke-width="3" stroke-dasharray="10 9" stroke-linecap="round">
+    <line x1="0" y1="584" x2="380" y2="584"/>
+    <line x1="420" y1="584" x2="780" y2="584"/>
+    <line x1="820" y1="584" x2="1180" y2="584"/>
+    <line x1="1220" y1="584" x2="1600" y2="584"/>
+    <line x1="0" y1="752" x2="380" y2="752"/>
+    <line x1="420" y1="752" x2="780" y2="752"/>
+    <line x1="820" y1="752" x2="1180" y2="752"/>
+    <line x1="1220" y1="752" x2="1600" y2="752"/>
+    <line x1="400" y1="506" x2="400" y2="564"/>
+    <line x1="400" y1="604" x2="400" y2="732"/>
+    <line x1="400" y1="772" x2="400" y2="900"/>
+    <line x1="800" y1="506" x2="800" y2="564"/>
+    <line x1="800" y1="604" x2="800" y2="732"/>
+    <line x1="800" y1="772" x2="800" y2="900"/>
+    <line x1="1200" y1="506" x2="1200" y2="564"/>
+    <line x1="1200" y1="604" x2="1200" y2="732"/>
+    <line x1="1200" y1="772" x2="1200" y2="900"/>
+  </g>
+
+  <!-- 公園(2 か所) -->
+  <g>
+    <rect x="434" y="610" width="332" height="116" rx="18" fill="#9fdc8c"/>
+    <ellipse cx="600" cy="668" rx="66" ry="18" fill="#8fd3f4"/>
+    <ellipse cx="592" cy="664" rx="14" ry="5" fill="#bfe9fb"/>
+    <use href="#tree" transform="translate(454 632)"/>
+    <use href="#tree" transform="translate(744 636) scale(1.15)"/>
+    <use href="#tree" transform="translate(740 700)"/>
+    <use href="#tree" transform="translate(458 704) scale(0.9)"/>
+    <use href="#tree" transform="translate(533.6 628) scale(0.85)"/>
+    <use href="#tree" transform="translate(666.4 708) scale(0.85)"/>
+    <circle cx="640" cy="690" r="4" fill="#5b4636"/><rect x="636" y="694" width="8" height="11" rx="4" fill="#ff8fab"/>
+    <circle cx="624" cy="700" r="3.5" fill="#5b4636"/><rect x="620.5" y="703.5" width="7" height="10" rx="3.5" fill="#ffc857"/>
+  </g>
+  <g>
+    <rect x="1234" y="778" width="346" height="106" rx="18" fill="#9fdc8c"/>
+    <ellipse cx="1407" cy="831" rx="69" ry="18" fill="#8fd3f4"/>
+    <ellipse cx="1399" cy="827" rx="14" ry="5" fill="#bfe9fb"/>
+    <use href="#tree" transform="translate(1254 800)"/>
+    <use href="#tree" transform="translate(1558 804) scale(1.15)"/>
+    <use href="#tree" transform="translate(1554 858)"/>
+    <use href="#tree" transform="translate(1258 862) scale(0.9)"/>
+    <use href="#tree" transform="translate(1337.8 796) scale(0.85)"/>
+    <use href="#tree" transform="translate(1476.2 866) scale(0.85)"/>
+    <circle cx="1347" cy="853" r="4" fill="#5b4636"/><rect x="1343" y="857" width="8" height="11" rx="4" fill="#ff8fab"/>
+    <circle cx="1331" cy="863" r="3.5" fill="#5b4636"/><rect x="1327.5" y="866.5" width="7" height="10" rx="3.5" fill="#ffc857"/>
+  </g>
+
+  <!-- 家(カラフルな屋根) -->
+  <g>
+    <use href="#house-door" color="#ff8a7a" transform="translate(15 514)"/>
+    <use href="#house-winl" color="#ffc857" transform="translate(77 518)"/>
+    <use href="#house-winr" color="#ff8fab" transform="translate(139 514)"/>
+    <use href="#house-plain" color="#ff8a7a" transform="translate(201 518)"/>
+    <use href="#house-door" color="#ffc857" transform="translate(263 514)"/>
+    <use href="#house-winl" color="#ff8fab" transform="translate(325 518)"/>
+    <use href="#house-plain" color="#6cc27a" transform="translate(453 514)"/>
+    <use href="#house-door" color="#7cc6f2" transform="translate(515 518)"/>
+    <use href="#house-winl" color="#b79cf2" transform="translate(577 514)"/>
+    <use href="#house-winr" color="#6cc27a" transform="translate(639 518)"/>
+    <use href="#house-plain" color="#7cc6f2" transform="translate(701 514)"/>
+    <use href="#house-winr" color="#ff8fab" transform="translate(853 514)"/>
+    <use href="#house-plain" color="#ff8a7a" transform="translate(915 518)"/>
+    <use href="#house-door" color="#ffc857" transform="translate(977 514)"/>
+    <use href="#house-winl" color="#ff8fab" transform="translate(1039 518)"/>
+    <use href="#house-winr" color="#ff8a7a" transform="translate(1101 514)"/>
+    <use href="#house-winl" color="#b79cf2" transform="translate(1229 514)"/>
+    <use href="#house-winr" color="#6cc27a" transform="translate(1291 518)"/>
+    <use href="#house-plain" color="#7cc6f2" transform="translate(1353 514)"/>
+    <use href="#house-door" color="#b79cf2" transform="translate(1415 518)"/>
+    <use href="#house-winl" color="#6cc27a" transform="translate(1477 514)"/>
+    <use href="#house-winr" color="#7cc6f2" transform="translate(1539 518)"/>
+    <use href="#house-door" color="#ffc857" transform="translate(15 610)"/>
+    <use href="#house-winl" color="#ff8fab" transform="translate(77 614)"/>
+    <use href="#house-winr" color="#ff8a7a" transform="translate(139 610)"/>
+    <use href="#house-plain" color="#ffc857" transform="translate(201 614)"/>
+    <use href="#house-door" color="#ff8fab" transform="translate(263 610)"/>
+    <use href="#house-winl" color="#ff8a7a" transform="translate(325 614)"/>
+    <use href="#house-plain" color="#7cc6f2" transform="translate(853 610)"/>
+    <use href="#house-door" color="#b79cf2" transform="translate(915 614)"/>
+    <use href="#house-winl" color="#6cc27a" transform="translate(977 610)"/>
+    <use href="#house-winr" color="#7cc6f2" transform="translate(1039 614)"/>
+    <use href="#house-plain" color="#b79cf2" transform="translate(1101 610)"/>
+    <use href="#house-winr" color="#ff8a7a" transform="translate(1229 610)"/>
+    <use href="#house-plain" color="#ffc857" transform="translate(1291 614)"/>
+    <use href="#house-door" color="#ff8fab" transform="translate(1353 610)"/>
+    <use href="#house-winl" color="#ff8a7a" transform="translate(1415 614)"/>
+    <use href="#house-winr" color="#ffc857" transform="translate(1477 610)"/>
+    <use href="#house-plain" color="#ff8fab" transform="translate(1539 614)"/>
+    <use href="#house-winl" color="#6cc27a" transform="translate(15 678)"/>
+    <use href="#house-winr" color="#7cc6f2" transform="translate(77 682)"/>
+    <use href="#house-plain" color="#b79cf2" transform="translate(139 678)"/>
+    <use href="#house-door" color="#6cc27a" transform="translate(201 682)"/>
+    <use href="#house-winl" color="#7cc6f2" transform="translate(263 678)"/>
+    <use href="#house-winr" color="#b79cf2" transform="translate(325 682)"/>
+    <use href="#house-door" color="#ff8fab" transform="translate(853 678)"/>
+    <use href="#house-winl" color="#ff8a7a" transform="translate(915 682)"/>
+    <use href="#house-winr" color="#ffc857" transform="translate(977 678)"/>
+    <use href="#house-plain" color="#ff8fab" transform="translate(1039 682)"/>
+    <use href="#house-door" color="#ff8a7a" transform="translate(1101 678)"/>
+    <use href="#house-plain" color="#b79cf2" transform="translate(1229 678)"/>
+    <use href="#house-door" color="#6cc27a" transform="translate(1291 682)"/>
+    <use href="#house-winl" color="#7cc6f2" transform="translate(1353 678)"/>
+    <use href="#house-winr" color="#b79cf2" transform="translate(1415 682)"/>
+    <use href="#house-plain" color="#6cc27a" transform="translate(1477 678)"/>
+    <use href="#house-door" color="#7cc6f2" transform="translate(1539 682)"/>
+    <use href="#house-winr" color="#ffc857" transform="translate(15 778)"/>
+    <use href="#house-plain" color="#ff8fab" transform="translate(77 782)"/>
+    <use href="#house-door" color="#ff8a7a" transform="translate(139 778)"/>
+    <use href="#house-winl" color="#ffc857" transform="translate(201 782)"/>
+    <use href="#house-winr" color="#ff8fab" transform="translate(263 778)"/>
+    <use href="#house-plain" color="#ff8a7a" transform="translate(325 782)"/>
+    <use href="#house-winl" color="#7cc6f2" transform="translate(453 778)"/>
+    <use href="#house-winr" color="#b79cf2" transform="translate(515 782)"/>
+    <use href="#house-plain" color="#6cc27a" transform="translate(577 778)"/>
+    <use href="#house-door" color="#7cc6f2" transform="translate(639 782)"/>
+    <use href="#house-winl" color="#b79cf2" transform="translate(701 778)"/>
+    <use href="#house-door" color="#ff8a7a" transform="translate(853 778)"/>
+    <use href="#house-winl" color="#ffc857" transform="translate(915 782)"/>
+    <use href="#house-winr" color="#ff8fab" transform="translate(977 778)"/>
+    <use href="#house-plain" color="#ff8a7a" transform="translate(1039 782)"/>
+    <use href="#house-door" color="#ffc857" transform="translate(1101 778)"/>
+    <use href="#house-plain" color="#6cc27a" transform="translate(15 844)"/>
+    <use href="#house-door" color="#7cc6f2" transform="translate(77 848)"/>
+    <use href="#house-winl" color="#b79cf2" transform="translate(139 844)"/>
+    <use href="#house-winr" color="#6cc27a" transform="translate(201 848)"/>
+    <use href="#house-plain" color="#7cc6f2" transform="translate(263 844)"/>
+    <use href="#house-door" color="#b79cf2" transform="translate(325 848)"/>
+    <use href="#house-winr" color="#ff8fab" transform="translate(453 844)"/>
+    <use href="#house-plain" color="#ff8a7a" transform="translate(515 848)"/>
+    <use href="#house-door" color="#ffc857" transform="translate(577 844)"/>
+    <use href="#house-winl" color="#ff8fab" transform="translate(639 848)"/>
+    <use href="#house-winr" color="#ff8a7a" transform="translate(701 844)"/>
+    <use href="#house-winl" color="#b79cf2" transform="translate(853 844)"/>
+    <use href="#house-winr" color="#6cc27a" transform="translate(915 848)"/>
+    <use href="#house-plain" color="#7cc6f2" transform="translate(977 844)"/>
+    <use href="#house-door" color="#b79cf2" transform="translate(1039 848)"/>
+    <use href="#house-winl" color="#6cc27a" transform="translate(1101 844)"/>
+  </g>
+
+  <!-- 街路樹 -->
+  <use href="#tree" transform="translate(378 558) scale(0.7)"/>
+  <use href="#tree" transform="translate(422 558) scale(0.7)"/>
+  <use href="#tree" transform="translate(378 726) scale(0.7)"/>
+  <use href="#tree" transform="translate(422 726) scale(0.7)"/>
+  <use href="#tree" transform="translate(778 558) scale(0.7)"/>
+  <use href="#tree" transform="translate(822 558) scale(0.7)"/>
+  <use href="#tree" transform="translate(778 726) scale(0.7)"/>
+  <use href="#tree" transform="translate(822 726) scale(0.7)"/>
+  <use href="#tree" transform="translate(1178 558) scale(0.7)"/>
+  <use href="#tree" transform="translate(1222 558) scale(0.7)"/>
+  <use href="#tree" transform="translate(1178 726) scale(0.7)"/>
+  <use href="#tree" transform="translate(1222 726) scale(0.7)"/>
+
+  <!-- 歩く人 -->
+  <g>
+    <circle cx="60" cy="577" r="4" fill="#5b4636"/><rect x="56" y="581" width="8" height="12" rx="4" fill="#7cc6f2"/>
+    <circle cx="540" cy="745" r="4" fill="#5b4636"/><rect x="536" y="749" width="8" height="12" rx="4" fill="#ff8a7a"/>
+    <circle cx="800" cy="660" r="4" fill="#5b4636"/><rect x="796" y="664" width="8" height="12" rx="4" fill="#b79cf2"/>
+    <circle cx="1020" cy="577" r="4" fill="#5b4636"/><rect x="1016" y="581" width="8" height="12" rx="4" fill="#6cc27a"/>
+    <circle cx="1300" cy="745" r="4" fill="#5b4636"/><rect x="1296" y="749" width="8" height="12" rx="4" fill="#ffc857"/>
+    <circle cx="1200" cy="820" r="4" fill="#5b4636"/><rect x="1196" y="824" width="8" height="12" rx="4" fill="#ff8fab"/>
+  </g>
+</svg>

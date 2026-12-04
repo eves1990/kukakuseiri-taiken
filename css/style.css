@@ -185,7 +185,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   position: fixed; inset: 0; z-index: 100; display: none; align-items: center; justify-content: center;
   padding: 24px; background: var(--bg); font-size: 20px; font-weight: bold; text-align: center;
 }
-@media (orientation: landscape) and (max-height: 500px) {
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1023px) { /* PC 表示(1024px 以上)では出さない */
   .landscape-guard { display: flex; }
   .landscape-guard[hidden] { display: flex; }
 }
@@ -934,3 +934,71 @@ rect.hotspot:focus-visible { stroke: #1a5fd0; stroke-width: 3; }
 .title-card h1 .nowrap { display: inline-block; white-space: nowrap; }
 .title-screen.has-bg { padding-left: 14px; padding-right: 14px; }
 @media (max-width: 340px) { .title-card { padding-left: 12px; padding-right: 12px; } .title-card .mode-btn { padding-left: 8px; padding-right: 8px; } }
+
+/* ==== PC 表示(横幅 1024px 以上): 左=地図・盤(見えたまま) / 右=説明・セリフ・表・ボタン ====
+   スマホ(1023px 以下)には一切効かない。部品の左右の振り分けは js/app.js の pcArrange */
+@media (min-width: 1024px) {
+  .app { max-width: none; }
+  /* 上部: 進行表示とメニューを、幅いっぱいの 1 段に。スクロールしても見えたまま */
+  .game-screen > .header {
+    position: sticky; top: 0; z-index: 8;
+    flex-direction: row; align-items: center; gap: 16px;
+    padding: 8px max(24px, calc((100% - 1440px) / 2 + 24px));
+  }
+  .game-screen > .header .topbar { display: contents; }
+  .game-screen > .header .map-title { flex: none; font-size: 20px; }
+  .game-screen > .header .progress { flex: 1; min-width: 0; grid-template-columns: none; grid-auto-flow: column; justify-content: center; gap: 6px; }
+  .game-screen > .header .progress li { padding: 3px 8px; }
+  .game-screen > .header .menu-btn { order: 2; margin-left: auto; }
+  .game-screen .screen-body, .game-screen .puzzle-screen { max-width: 1440px; margin: 0 auto; padding: 16px 24px 32px; }
+
+  /* 2 列 */
+  .pc-split .screen-body { display: grid; grid-template-columns: minmax(0, 58fr) minmax(0, 42fr); column-gap: 24px; align-items: start; padding-bottom: 12px; } /* 下の余白を左列の固定の余白と同じにする(いちばん下までスクロールしても、左列が上に押し出されない) */
+  .pc-split.pc-info .screen-body { grid-template-columns: minmax(0, 42fr) minmax(0, 58fr); }
+  .pc-split.pc-board .screen-body { grid-template-columns: minmax(0, 62fr) minmax(0, 38fr); } /* 盤の画面は左列を広めに(盤を大きく) */
+  /* 盤の操作の枠: 高さを固定(案内の文の行数で盤の大きさが変わらないように)。詰みの案内は、案内メッセージの上に重ねて出す */
+  .pc-ctrl { position: relative; margin-top: 10px; }
+  .pc-ctrl .pz-actions { margin: 0; }
+  .pc-ctrl .pz-msg { box-sizing: border-box; height: 93px; min-height: 0; margin: 8px 0 0; overflow-y: auto; }
+  .pc-ctrl .pz-stuck { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; box-sizing: border-box; height: 93px; margin: 0; overflow-y: auto; }
+  /* 低い画面: 操作の枠を右列の先頭に固定(盤のすぐ右) */
+  .pc-right > .pc-ctrl-r {
+    position: sticky; top: calc(var(--pc-head, 64px) + 10px); z-index: 6; margin: 0 0 10px; padding: 8px;
+    border: 2px solid var(--line); border-radius: 12px; background: var(--card);
+    box-shadow: 0 -12px 0 var(--bg), 0 3px 8px rgba(0, 0, 0, 0.12);
+  }
+  .pc-ctrl-r .pz-stuck { left: 8px; right: 8px; bottom: 8px; }
+  .pc-left { grid-column: 1; grid-row: 1; position: sticky; top: calc(var(--pc-head, 64px) + 12px); min-width: 0; }
+  .pc-right { grid-column: 2; grid-row: 1; min-width: 0; }
+  .pc-left .map-wrap { width: fit-content; max-width: 100%; margin-left: auto; margin-right: auto; }
+  .pc-left .map-svg { width: 360px; max-width: 100%; }
+  .pc-left > .genpo-card, .pc-left > .rs-summary { margin-bottom: 0; }
+  .pc-info .pc-left { max-height: calc(100vh - var(--pc-head, 64px) - 24px); overflow-y: auto; overscroll-behavior: contain; }
+  .pc-left > .genpo-card + .genpo-card { margin-top: 10px; }
+  /* できあがりの地図: 凡例を地図の横に縦に並べる(地図を大きく見せるため) */
+  .pc-left .cmp-pane { display: flex; flex-direction: row; align-items: flex-start; gap: 12px; }
+  .pc-left .cmp-pane .map-wrap { margin: 0; flex: none; }
+  .pc-left .cmp-pane .legend { flex: none; width: max-content; max-width: 210px; margin: 0; flex-direction: column; flex-wrap: nowrap; gap: 8px; }
+  /* 地図・盤のない画面は、読みやすい幅(最大 720px)の 1 列 */
+  .pc-one .screen-body { max-width: 720px; }
+  .notice-screen { max-width: 720px; margin: 0 auto; }
+
+  /* 研修モードの収支・賛成人数: 右列の先頭に固定(スマホは画面の下端) */
+  .pc-right > .res-bar {
+    position: sticky; top: calc(var(--pc-head, 64px) + 10px); bottom: auto;
+    margin: 0 0 10px; padding: 8px 12px; border: 3px solid var(--accent); border-radius: 12px;
+    box-shadow: 0 -13px 0 var(--bg), 0 3px 8px rgba(0, 0, 0, 0.15); /* 上のすき間は背景色でふさぐ(下を流れる文字が見えないように) */
+  }
+
+  /* 下から出る画面(土地の情報・困りごと・用語集): 画面中央の小窓に */
+  .overlay.sheet { align-items: center; padding: 20px; }
+  .sheet-card { max-width: 560px; border-radius: 18px; }
+  .glossary-card { max-width: 560px; height: 85vh; border-radius: 18px; }
+
+  /* タイトル: 横長の背景イラストを画面いっぱいに、中央に白い板 */
+  .title-screen.has-bg {
+    align-items: center; padding: 9vh 24px 24px;
+    background-image: url("../images/title-bg-wide.svg"); background-position: center bottom;
+  }
+  .title-card { width: 100%; max-width: 520px; padding: 30px 32px 28px; }
+}
