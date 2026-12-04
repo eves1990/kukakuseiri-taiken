@@ -293,7 +293,7 @@ rect.hotspot:focus-visible { stroke: #1a5fd0; stroke-width: 3; }
 .piece {
   position: absolute; top: 0; bottom: 0; z-index: 2; display: flex; align-items: center; justify-content: center;
   opacity: 0; border-radius: 5px; color: #fff; font-weight: bold; font-size: 16px; line-height: 1;
-  transition: transform 1.4s ease, opacity 0.4s ease; will-change: transform;
+  transition: transform 1.4s ease, width 1.4s ease, opacity 0.4s ease; will-change: transform;
 }
 .piece.pub { background: var(--pub); }
 .piece.res { background: repeating-linear-gradient(45deg, var(--res) 0 5px, #9a62c0 5px 8px); }

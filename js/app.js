@@ -695,8 +695,8 @@
         h('div', { class: 'seg-remain', id: 'seg-remain', style: '--remain:' + (row.remT / 10) + '%' },
           h('span', { class: 't-before' }, G.stageBefore),
           h('span', { class: 't-after' }, G.stageAfter)),
-        h('div', { class: 'piece pub', id: 'piece-pub', 'aria-hidden': 'true', style: 'left:' + (row.remT / 10) + '%;width:' + (row.pubT / 10) + '%' }, '公'),
-        h('div', { class: 'piece res', id: 'piece-res', 'aria-hidden': 'true', style: 'left:' + ((row.remT + row.pubT) / 10) + '%;width:' + (row.resT / 10) + '%' }, '保')),
+        h('div', { class: 'piece pub', id: 'piece-pub', 'aria-hidden': 'true', style: '--pub-w:' + (row.pubT / 10) + '%;left:' + (row.remT / 10) + '%;width:var(--pub-w)' }, '公'),
+        h('div', { class: 'piece res', id: 'piece-res', 'aria-hidden': 'true', style: '--res-w:' + (row.resT / 10) + '%;left:' + ((row.remT + row.pubT) / 10) + '%;width:var(--res-w)' }, '保')),
       h('div', { class: 'dests' },
         dest('pub', G.destPublic, G.destPublicSub),
         dest('res', G.destReserve, G.destReserveSub)));
@@ -798,15 +798,19 @@
 
   function setPhase(p) { var st = $('genpo-stage'); if (st) st.setAttribute('data-phase', p); }
   // 公共減歩・保留地減歩の 2 つの欠片を、それぞれの行き先(枠)へ動かす
+  // 欠片の幅は帯(整理前の土地)に対する割合で決まるので、枠の大きさとは合わない。
+  // 枠へ動かすときは、位置だけでなく幅も枠に合わせる(枠からはみ出したり、足りなかったりしないように)
+  function pieceBaseWidth(k) { return k === 'pub' ? 'var(--pub-w)' : 'var(--res-w)'; }
   function movePieces(animate) {
     ['pub', 'res'].forEach(function (k) {
       var pc = $('piece-' + k), slot = $('slot-' + k);
       if (!pc || !slot) return;
-      pc.style.transition = 'none'; pc.style.transform = 'none';
+      pc.style.transition = 'none'; pc.style.transform = 'none'; pc.style.width = pieceBaseWidth(k);
       var a = pc.getBoundingClientRect(), b = slot.getBoundingClientRect();
-      var tf = 'translate(' + (b.left + (b.width - a.width) / 2 - a.left) + 'px,' + (b.top + (b.height - a.height) / 2 - a.top) + 'px)';
-      if (animate) { reflow(pc); pc.style.transition = ''; pc.style.transform = tf; }
-      else { pc.style.transform = tf; reflow(pc); pc.style.transition = ''; }
+      var tf = 'translate(' + (b.left - a.left) + 'px,' + (b.top + (b.height - a.height) / 2 - a.top) + 'px)';
+      var w = b.width + 'px';
+      if (animate) { reflow(pc); pc.style.transition = ''; pc.style.transform = tf; pc.style.width = w; }
+      else { pc.style.transform = tf; pc.style.width = w; reflow(pc); pc.style.transition = ''; }
     });
   }
   function placePieces() { // 画面の大きさが変わったとき、動かし終えた欠片の位置を置き直す
@@ -818,7 +822,7 @@
     if (!st) return;
     clearList(figTimers);
     st.classList.add('no-anim');
-    ['pub', 'res'].forEach(function (k) { var pc = $('piece-' + k); if (pc) pc.style.transform = ''; });
+    ['pub', 'res'].forEach(function (k) { var pc = $('piece-' + k); if (pc) { pc.style.transform = ''; pc.style.width = pieceBaseWidth(k); } });
     setPhase('before');
     reflow(st);
     st.classList.remove('no-anim');
